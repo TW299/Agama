@@ -42,6 +42,7 @@
 #endif
 // include almost everything from Agama!
 #include "actions_factory.h"
+#include "actions_newtorus.h"
 #include "df_factory.h"
 #include "galaxymodel_base.h"
 #include "galaxymodel_densitygrid.h"
@@ -158,6 +159,10 @@ static PyTypeObject
     *ActionFinderTypePtr,
     *ActionMapperTypePtr,
     *PolarInterpolatorTypePtr,
+    *ShellInterpolatorTypePtr,
+    *TorusTypePtr,
+    *TGTypePtr,
+    *TorusGrid3TypePtr,
     *DistributionFunctionTypePtr,
     *SelectionFunctionTypePtr,
     *TargetTypePtr,
@@ -4070,7 +4075,7 @@ void PolarInterpolator_dealloc(PolarInterpolatorObject* self)
 /// with an existing instance of C++ polar interpolator class
 PyObject* createPolarInterpolatorObject(potential::PtrPolarInterpolator PolInterp)
 {
-    PolarInterpolatorObject* polint_obj = PyObject_New(PolarInterpolatorObject, ActionFinderTypePtr);
+    PolarInterpolatorObject* polint_obj = PyObject_New(PolarInterpolatorObject, PolarInterpolatorTypePtr);
     if(!polint_obj)
         return NULL;
     // same trickery as in 'createDensityObject()'
@@ -4138,7 +4143,7 @@ static PyMethodDef PolarInterpolator_methods[] = {
     { "getJzcrit", (PyCFunction)getJzcrit, METH_VARARGS | METH_KEYWORDS,
       "Compute Jzcrit at a given fast action "
       "seperating box from loop orbits.\n"
-      "Arguments: a float or array of floats that contian the fast action Jfast=2*Jr+Jz\n"
+      "Arguments: a float or array of floats that specify fast action Jfast=2*Jr+Jz\n"
       "Returns: float or array of floats" },
     { NULL }
 };
@@ -4152,6 +4157,634 @@ static PyTypeObject PolarInterpolatorType = {
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE /*allow it to be subclassed*/,docstringPolarInterpolator,
     0, 0, 0, 0, 0, 0, PolarInterpolator_methods, 0, 0, 0, 0, 0, 0, 0,
     (initproc)PolarInterpolator_init
+};
+
+///@}
+//  ----------------------------------
+/// \name  ShellInterpolator class
+//  ----------------------------------
+///@{
+
+static const char* docstringShellInterpolator =
+    "ShellInterpolator object is created for a given potential (provided as the first argument "
+    "to the constructor). This then returns the focal distance and shell radius of the shell orbit with Jr=0.\n"
+    "The getDelta operator returns the focal distance as a function of (Jz,Jphi)\n"
+    "The getRsh operator returns the shell radius as a function of (Jz,Jphi)\n";
+
+/// \cond INTERNAL_DOCS
+/// Python type corresponding to ShellInterpolator class
+typedef struct {
+    PyObject_HEAD
+    potential::PtrShellInterpolator ShellInterp;  // C++ object for shell interpolator
+} ShellInterpolatorObject;
+/// \endcond
+
+/// destructor of ShellInterpolator class
+void ShellInterpolator_dealloc(ShellInterpolatorObject* self)
+{
+    FILTERMSG(utils::VL_DEBUG, "Agama", "Deleted an shell interpolator at " +
+        utils::toString(self->ShellInterp.get()));
+    self->ShellInterp.reset();
+    Py_TYPE(self)->tp_free(self);
+}
+
+/// create a Python ShellInterpolator object and initialize it
+/// with an existing instance of C++ shell interpolator class
+PyObject* createShellInterpolatorObject(potential::PtrShellInterpolator ShellInterp)
+{
+    ShellInterpolatorObject* shellint_obj = PyObject_New(ShellInterpolatorObject, ShellInterpolatorTypePtr);
+    if(!shellint_obj)
+        return NULL;
+    // same trickery as in 'createDensityObject()'
+    new (&(shellint_obj->ShellInterp)) potential::PtrShellInterpolator;
+    shellint_obj->ShellInterp = ShellInterp;
+    FILTERMSG(utils::VL_DEBUG, "Agama", "Created a Python wrapper for ShellInterpolator at "+
+        utils::toString(ShellInterp.get()));
+    return (PyObject*)shellint_obj;
+}
+
+/// constructor of ShellInterpolator class
+int ShellInterpolator_init(ShellInterpolatorObject* self, PyObject* args, PyObject* namedArgs)
+{
+    if(self->ShellInterp) {
+        PyErr_SetString(PyExc_RuntimeError, "ShellInterpolator object cannot be reinitialized");
+        return -1;
+    }
+    static const char* keywords[] = {"potential", NULL};
+    PyObject* pot_obj=NULL;
+    if(!PyArg_ParseTupleAndKeywords(args, namedArgs, "O|O", const_cast<char**>(keywords),
+        &pot_obj))
+    {
+        return -1;
+    }
+    potential::PtrPotential pot = getPotential(pot_obj);
+    if(!pot) {
+        PyErr_SetString(PyExc_TypeError, "Argument must be a valid Potential object");
+        return -1;
+    }
+    try{
+        self->ShellInterp = potential::PtrShellInterpolator(new potential::ShellInterpolator(*pot));
+        FILTERMSG(utils::VL_DEBUG, "Agama", "Created shell interpolator at " +
+            utils::toString(self->ShellInterp.get()));
+        return 0;
+    }
+    catch(std::exception& ex) {
+        raisePythonException(ex, "Error in ShellInterpolator initialization: ");
+        return -1;
+    }
+}
+
+//To compute Delta/Rsh from (Jz,Jphi)
+template<bool wantDelta>
+class FncGetDeltaRsh: public BatchFunction {
+    const potential::ShellInterpolator& shellinterp;
+    double* outputBuffer;
+public:
+    FncGetDeltaRsh(PyObject* input, const potential::ShellInterpolator& _shellinterp) :
+        BatchFunction(input, /*input length*/ 2),
+        shellinterp(_shellinterp)
+    {
+        outputObject = allocateOutput<1>(numPoints, &outputBuffer);
+    }
+    virtual void processPoint(npy_intp ip /*point index*/)
+    {
+        double Jz=inputBuffer[2*ip] * conv->lengthUnit * conv->velocityUnit;
+        double Jphi=abs(inputBuffer[2*ip+1] * conv->lengthUnit * conv->velocityUnit);
+        double L=Jz+Jphi;
+        double xi=Jphi/L;
+        if(wantDelta)outputBuffer[ip]=shellinterp.getDelta(L,xi)/(conv->lengthUnit);
+        else outputBuffer[ip]=shellinterp.getRsh(L,xi)/(conv->lengthUnit);
+    }
+};
+
+PyObject* getRsh(PyObject* self, PyObject* args)
+{
+    return FncGetDeltaRsh<false>(args, *((ShellInterpolatorObject*)self)->ShellInterp).run(/*chunk*/64);
+}
+
+PyObject* getDelta(PyObject* self, PyObject* args)
+{
+    return FncGetDeltaRsh<true>(args, *((ShellInterpolatorObject*)self)->ShellInterp).run(/*chunk*/64);
+}
+
+static PyMethodDef ShellInterpolator_methods[] = {
+    { "getRsh", (PyCFunction)getRsh, METH_VARARGS | METH_KEYWORDS,
+      "Compute shell radius at a given (Jz, Jphi) for the loop orbit\n"
+      "Arguments: two floats or array of two floats that witht he first float specifying Jz, the second Jphi\n"
+      "Returns: float or array of floats" },
+    { "getDelta", (PyCFunction)getDelta, METH_VARARGS | METH_KEYWORDS,
+      "Compute focal distance at a given (Jz, Jphi) for the loop orbit\n"
+      "Arguments: two floats or array of two floats that witht he first float specifying Jz, the second Jphi\n"
+      "Returns: float or array of floats" },
+    { NULL }
+};
+
+static PyTypeObject ShellInterpolatorType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    "agama.ShellInterpolator",
+    sizeof(ShellInterpolatorObject), 0, (destructor)ShellInterpolator_dealloc, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE /*allow it to be subclassed*/,docstringShellInterpolator,
+    0, 0, 0, 0, 0, 0, ShellInterpolator_methods, 0, 0, 0, 0, 0, 0, 0,
+    (initproc)ShellInterpolator_init
+};
+
+///@}
+//  ----------------------------------
+/// \name  Torus class
+//  ----------------------------------
+///@{
+
+
+static const char* docstringTorus =
+    "Torus class represents a torus class used to map angles to position and velocity for a given actions.\n\n"
+    "The constructor accepts the Action as well as potential.\n"
+    "The map function computes the value of distribution function for the given triplet of angles, "
+    "or N such values if the input is a 2d array of shape Nx3. It returns an Nx6 position and velocity\n"
+    "The zSoS function takes in an integar N of number of points and returns the Surface of Section from the Torus."
+    "This is returned as an Nx2 array with teh first column containing R, and second vR.\n"
+    "Can acces the actions J and frequencies freqs\n";
+
+/// \cond INTERNAL_DOCS
+/// Python type corresponding to Torus class
+typedef struct {
+    PyObject_HEAD
+    PyObject* J;
+    PyObject* freqs;
+    std::shared_ptr<actions::Torus> torus;
+} TorusObject;
+/// \endcond
+
+/// destructor of Torus class
+void Torus_dealloc(TorusObject* self)
+{
+    FILTERMSG(utils::VL_DEBUG, "Agama", "Deleted a torus  at " +
+        utils::toString(self->torus.get()));
+    self->torus.reset();
+    Py_TYPE(self)->tp_free(self);
+}
+
+/// create a Python Torus object from an existing instance of C++ Torus class
+PyObject* createTorusObject(std::shared_ptr<actions::Torus> torus)
+{
+    TorusObject* torus_obj =
+        PyObject_New(TorusObject, TorusTypePtr);
+    if(!torus_obj)
+        return NULL;
+    // same hack as in 'createDensityObject()'
+    new (&(torus_obj->torus)) std::shared_ptr<actions::Torus>;
+    torus_obj->torus = torus;
+    actions::Actions J=torus->J;
+    double convJ=1/(conv->lengthUnit*conv->velocityUnit);
+    double *Jv;
+    torus_obj->J=allocateOutput<3>(-1,&Jv);
+    Jv[0]=J.Jr*convJ;
+    Jv[1]=J.Jz*convJ;
+    Jv[2]=J.Jphi*convJ;
+    actions::Frequencies freq=torus->freqs;
+    double convF=conv->lengthUnit/conv->velocityUnit;
+    double *freqs;
+    torus_obj->freqs=allocateOutput<3>(-1,&freqs);
+    freqs[0]=freq.Omegar*convF;
+    freqs[1]=freq.Omegaz*convF;
+    freqs[2]=freq.Omegaphi*convF;
+    FILTERMSG(utils::VL_DEBUG, "Agama",
+        "Created a Python wrapper for torus at " + utils::toString(torus.get()));
+    return (PyObject*)torus_obj;
+}
+
+/// attempt to construct an torus
+int Torus_init(TorusObject* self, PyObject* args, PyObject* namedArgs)
+{
+    static const char* keywords[] = {"actions", "potential", NULL};
+    PyObject* actions_obj=NULL, *pot_obj=NULL;
+    if(!PyArg_ParseTupleAndKeywords(args, namedArgs, "OO|", const_cast<char**>(keywords),
+        &actions_obj, &pot_obj))
+    {
+        throw std::invalid_argument("Need to give a valid potential and actions");
+    }
+    potential::PtrPotential pot;
+    pot = getPotential(pot_obj);
+    if(!pot)
+        throw std::invalid_argument("Argument 'potential' must be a valid Potential object");
+    actions::TorusGenerator TG(*pot);
+    PyArrayObject* Jarray = (PyArrayObject*) PyArray_FROM_OTF(actions_obj,  NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if(Jarray == NULL||!(PyArray_NDIM(Jarray) == 1 &&(PyArray_DIM(Jarray, 0) == 3))) {
+        PyErr_SetString(PyExc_TypeError, "Action input must be an array of size 3");
+        return -1;
+    }
+    const double* Jbuff=static_cast<double*>(PyArray_DATA(Jarray));
+    try{
+        // ActionFinder constructors have OpenMP-parallelized loops, which might call back a Python
+        // function if the potential contains one, so we need to release GIL beforehand
+        PyReleaseGIL unlock;
+        self->torus=std::shared_ptr<actions::Torus>(new actions::Torus(TG.fitTorus(convertActions(Jbuff))));
+        actions::Actions J=self->torus->J;
+        double convJ=1/(conv->lengthUnit*conv->velocityUnit);
+        double *Jv;
+        self->J=allocateOutput<3>(1,&Jv);
+        Jv[0]=J.Jr*convJ;
+        Jv[1]=J.Jz*convJ;
+        Jv[2]=J.Jphi*convJ;
+        actions::Frequencies freq=self->torus->freqs;
+        double convF=conv->lengthUnit/conv->velocityUnit;
+        double *freqs;
+        self->freqs=allocateOutput<3>(1,&freqs);
+        freqs[0]=freq.Omegar*convF;
+        freqs[1]=freq.Omegaz*convF;
+        freqs[2]=freq.Omegaphi*convF;
+        FILTERMSG(utils::VL_DEBUG, "Agama", "Created torus at " +
+            utils::toString(self->torus.get()));
+        return 0;
+    }
+    catch(std::exception& ex) {
+        raisePythonException(ex, "Error in Torus initialization: ");
+        return -1;
+    }
+}
+
+/// compute the distribution position and velocity at one or more points in angles
+class FncTorus_fromAngles: public BatchFunction{
+    const actions::Torus& T;
+    double* outputBuffer;
+public:
+    FncTorus_fromAngles(PyObject* input, const actions::Torus& _T) :
+        BatchFunction(input, /*input length*/ 3), T(_T)
+    {
+         outputObject = allocateOutput<6>(numPoints, &outputBuffer);
+    }
+    virtual void processPoint(npy_intp indexPoint)
+    {
+        coord::PosMomCyl Rp=T.from_true(
+            actions::Angles(inputBuffer[3*indexPoint],inputBuffer[3*indexPoint+1],inputBuffer[3*indexPoint+2]));
+        unconvertPosVel(toPosVelCar(coord::toPosVelCyl(Rp)), &outputBuffer[indexPoint*6]);
+        
+    }
+};
+
+PyObject* Torus_fromAngles(PyObject* self, PyObject* args, PyObject* namedArgs)
+{
+    if(((TorusObject*)self)->torus==NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "Torus object is not properly initialized");
+        return NULL;
+    }
+    return FncTorus_fromAngles(args, *((TorusObject*)self)->torus).run(/*chunk*/64);
+}
+
+PyObject* Torus_zSoS(PyObject* self, PyObject* arg){
+    int N;
+    if(!PyArg_ParseTuple(arg, "i", &N)) {
+        PyErr_SetString(PyExc_TypeError,
+            "Expected one int argument -- the number of points");
+        return NULL;
+    }
+    std::vector<double> R,vR;
+    double Rmin,Rmax,Vmax;
+    ((TorusObject*)self)->torus->zSoS(R,vR,N,Rmin,Rmax,Vmax);
+    const int Np=R.size();
+    npy_intp dims[]  = {(npy_intp)Np, 2};
+    PyObject* output = PyArray_SimpleNew(2, dims, NPY_DOUBLE);
+    double *outputBuffer= static_cast<double*>(PyArray_DATA((PyArrayObject*)output));
+    for(int i=0;i<Np;i++){
+        outputBuffer[2*i]=R[i]/conv->lengthUnit;
+        outputBuffer[2*i+1]=vR[i]/conv->velocityUnit;
+    }
+    return output;
+}
+
+PyObject* Torus_getJ(TorusObject* self, void*)
+{
+    Py_INCREF(self->J);
+    return self->J;
+}
+
+PyObject* Torus_getFreqs(TorusObject* self, void*)
+{
+    Py_INCREF(self->freqs);
+    return self->freqs;
+}
+
+static PyGetSetDef Torus_properties[] = {
+    { const_cast<char*>("J"),
+      (getter)Torus_getJ, NULL,
+      const_cast<char*>("Gets actions of the torus (read-only)"), NULL },
+    { const_cast<char*>("freqs"),
+      (getter)Torus_getFreqs, NULL,
+      const_cast<char*>("Gets frequencies of the torus (read-only)"), NULL },
+    { NULL }
+};
+
+static PyMethodDef Torus_methods[] = {
+    { "fromAngles", (PyCFunction)Torus_fromAngles, METH_VARARGS,
+      "Return cartesian positions and velocities at given angles on the Torus."},
+    { "zSoS", (PyCFunction)Torus_zSoS, METH_VARARGS,
+      "Return the z Surface of Section of the Torus\n"
+      "Takes in the number of point in the Surface of Section\n"
+      "Returns: a tuple containing a vetor of R values as well as vR values" },
+    { NULL }
+};
+
+static PyTypeObject TorusType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    "agama.Torus",
+    sizeof(TorusObject), 0, (destructor)Torus_dealloc,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE /*allow it to be subclassed*/,docstringTorus,
+    0, 0, 0, 0, 0, 0, Torus_methods, 0, Torus_properties, 0, 0, 0, 0, 0,
+    (initproc)Torus_init
+};
+
+///@}
+//  ----------------------------------------------------------
+/// \name  Torus Generator
+//  ----------------------------------------------------------
+///@{
+
+/// docstring of the TorusGenerator
+static const char* docstringTG =
+    "TorusGenerator class for creating tori.\n"
+    "This class canbe intialised by providing a potential.\n"
+    "The fitTorus operator returns, from an array of actions, a fitted torus at this action.\n";
+
+/// \cond INTERNAL_DOCS
+/// Python type corresponding to Orbit class
+typedef struct {
+    PyObject_HEAD
+    std::shared_ptr<actions::TorusGenerator> TG;
+} TGObject;
+/// \endcond
+/// destructor of DistributionFunction class
+void TG_dealloc(TGObject* self)
+{
+    FILTERMSG(utils::VL_DEBUG, "Agama", "Deleted a torus generator at " +
+        utils::toString(self->TG.get()));
+    self->TG.reset();
+    Py_TYPE(self)->tp_free(self);
+}
+
+int TG_init(TGObject* self, PyObject* args, PyObject* namedArgs)
+{
+    if(self->TG) {
+        PyErr_SetString(PyExc_RuntimeError, "TorusGenerator object cannot be reinitialized");
+        return -1;
+    }
+    static const char* keywords[] = {"potential","tol", NULL};
+    PyObject* pot_obj=NULL;
+    double tol=NAN;
+    if(!PyArg_ParseTupleAndKeywords(args, namedArgs, "O|d", const_cast<char**>(keywords),
+        &pot_obj,&tol))
+    {
+        return -1;
+    }
+    potential::PtrPotential pot = getPotential(pot_obj);
+    if(!pot) {
+        PyErr_SetString(PyExc_TypeError, "Argument must be a valid Potential object");
+        return -1;
+    }
+    try{
+        // ActionFinder constructors have OpenMP-parallelized loops, which might call back a Python
+        // function if the potential contains one, so we need to release GIL beforehand
+        PyReleaseGIL unlock;
+        self->TG=(tol==tol)?std::shared_ptr<actions::TorusGenerator>(new actions::TorusGenerator(*pot,tol)):
+                    std::shared_ptr<actions::TorusGenerator>(new actions::TorusGenerator(*pot));
+        FILTERMSG(utils::VL_DEBUG, "Agama", "Created TorusGenerator at " +
+            utils::toString(self->TG.get()));
+        return 0;
+    }
+    catch(std::exception& ex) {
+        raisePythonException(ex, "Error in TorusGenerator initialization: ");
+        return -1;
+    }
+}
+
+class FncTG_fitTorus: public BatchFunction {
+    PyObject** outputBuffer;
+    const actions::TorusGenerator TG;
+public:
+    FncTG_fitTorus(PyObject* input,  const actions::TorusGenerator _TG) :
+        BatchFunction(input, /*input length*/ 3),TG(_TG)
+    {
+        npy_intp dims[] = {numPoints, 1};
+        if(numPoints != -1){  // output is not a single row
+            outputObject = PyArray_SimpleNew(1, dims, NPY_OBJECT);
+            outputBuffer=static_cast<PyObject**>(PyArray_DATA((PyArrayObject*)outputObject));
+        }else{
+            outputObject = (PyObject*)PyObject_New(TorusObject, &TorusType);
+        }
+    }
+
+    virtual void processPoint(npy_intp indexPoint)
+    {
+        std::shared_ptr<actions::Torus> ptrT(
+                new actions::Torus(TG.fitTorus(convertActions(&inputBuffer[indexPoint*3]))));
+        if(numPoints==-1)outputObject=(PyObject*)createTorusObject(ptrT);
+        else outputBuffer[indexPoint]=createTorusObject(ptrT);
+    }
+};
+
+PyObject* TG_fitTorus(PyObject* self, PyObject* args, PyObject* namedArgs)
+{
+    return FncTG_fitTorus(args, *((TGObject*)self)->TG).run(/*chunk*/64);
+}
+
+PyObject* TG_interpTorus(PyObject* self, PyObject* args, PyObject* namedArgs)
+{
+    static const char* keywords[] = {"x","Torus1", "Torus2", NULL};
+    PyObject* T1_obj=NULL,*T2_obj=NULL;double x;
+    if(!PyArg_ParseTupleAndKeywords(args, namedArgs, "dOO|", const_cast<char**>(keywords),
+        &x,&T1_obj, &T2_obj))
+    {
+        return NULL;
+    }
+    if(!(PyObject_TypeCheck(T1_obj, TorusTypePtr) && ((TorusObject*)T1_obj)->torus)) {
+        PyErr_SetString(PyExc_TypeError,
+            "'Torus1' must be a valid Torus object");
+        return NULL;
+    }
+    if(!(PyObject_TypeCheck(T2_obj, TorusTypePtr) && ((TorusObject*)T2_obj)->torus)) {
+        PyErr_SetString(PyExc_TypeError,
+            "'Torus2' must be a valid Torus object");
+        return NULL;
+    }
+    actions::Torus T1=*((TorusObject*)T1_obj)->torus, T2=*((TorusObject*)T2_obj)->torus;
+    std::shared_ptr<actions::Torus> ptrT(new actions::Torus(((TGObject*)self)->TG->interpTorus(x,T1,T2)));
+    return (PyObject*)createTorusObject(ptrT);
+}
+
+
+static PyMethodDef TG_methods[] = {
+    { "fitTorus", (PyCFunction)TG_fitTorus, METH_VARARGS,
+      "Return constructed Torus at a given actions or Tori from array of actions."},
+    {"interpTorus",(PyCFunction)TG_interpTorus,METH_VARARGS | METH_KEYWORDS,
+     "Return interpolated Torus T given two tori T1 and T2 s.t. T=x*T1+(1-x)*T2."},
+    { NULL }
+};
+
+static PyTypeObject TGType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    "agama.TorusGenerator",
+    sizeof(TGObject), 0, (destructor)TG_dealloc,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE /*allow it to be subclassed*/,docstringTG,
+    0, 0, 0, 0, 0, 0, TG_methods, 0, 0, 0, 0, 0, 0, 0,
+    (initproc)TG_init
+};
+
+///@}
+//  ----------------------------------------------------------
+/// \name  Torus Generator
+//  ----------------------------------------------------------
+///@{
+
+/// docstring of the TorusGrid3
+static const char* docstringTorusGrid3 =
+    "TorusGrid3 class for interpolating in 3d actions between tori.\n"
+    "This class is initialised by providing an array of actions in each dimension and a potential or TorusGenerator.\n"
+    "The Torus operator returns, from an array of actions, an interpolated torus at this action.\n";
+
+/// \cond INTERNAL_DOCS
+/// Python type corresponding to Orbit class
+typedef struct {
+    PyObject_HEAD
+    std::shared_ptr<actions::TorusGrid3> TorusGrid3;
+} TorusGrid3Object;
+/// \endcond
+/// destructor of DistributionFunction class
+void TorusGrid3_dealloc(TorusGrid3Object* self)
+{
+    FILTERMSG(utils::VL_DEBUG, "Agama", "Deleted a TorusGrid3 at " +
+        utils::toString(self->TorusGrid3.get()));
+    self->TorusGrid3.reset();
+    Py_TYPE(self)->tp_free(self);
+}
+
+int TorusGrid3_init(TorusGrid3Object* self, PyObject* args, PyObject* namedArgs)
+{
+    if(self->TorusGrid3) {
+        PyErr_SetString(PyExc_RuntimeError, "TorusGrid3 object cannot be reinitialized");
+        return -1;
+    }
+    static const char* keywords[] = {"Jactr", "Jactz", "Jactphi", "Potential","TorusGenerator", NULL};
+    PyObject *Jrvec = NULL, *Jzvec = NULL, *Jphivec = NULL, *pot_obj = NULL,*TG_obj = NULL;
+    if(!PyArg_ParseTupleAndKeywords(args, namedArgs, "OOO|OO", const_cast<char**>(keywords),
+        &Jrvec, &Jzvec, &Jphivec, &pot_obj,&TG_obj))
+    {
+        PyErr_SetString(PyExc_TypeError,
+            "Must provide an array of Jr, Jz and Jphi");
+        return -1;
+    }
+    std::shared_ptr<actions::TorusGenerator> ptrTG=NULL;
+    if(PyObject_TypeCheck(TG_obj, TGTypePtr) && ((TGObject*)TG_obj)->TG){
+        ptrTG=((TGObject*)TG_obj)->TG;
+    }
+    potential::PtrPotential pot = getPotential(pot_obj);
+    if(!pot&&!ptrTG) {
+        PyErr_SetString(PyExc_TypeError, "Argument must be a valid Potential object or TorusGenerator");
+        return -1;
+    }
+    PyArrayObject* JrArray=(PyArrayObject*) PyArray_FROM_OTF(Jrvec,  NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if(JrArray == NULL||PyArray_NDIM(JrArray) != 1) {
+        PyErr_SetString(PyExc_TypeError, "Input does not contain a valid array");
+        return -1;
+    }
+    int nr=PyArray_DIM(JrArray, 0);
+    PyArrayObject* JzArray=(PyArrayObject*) PyArray_FROM_OTF(Jzvec,  NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if(JzArray == NULL||PyArray_NDIM(JzArray) != 1) {
+        PyErr_SetString(PyExc_TypeError, "Input does not contain a valid array");
+        return -1;
+    }
+    int nz=PyArray_DIM(JzArray, 0);
+    PyArrayObject* JphiArray=(PyArrayObject*) PyArray_FROM_OTF(Jphivec,  NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if(JphiArray == NULL||PyArray_NDIM(JphiArray) != 1) {
+        PyErr_SetString(PyExc_TypeError, "Input does not contain a valid array");
+        return -1;
+    }
+    int nphi=PyArray_DIM(JphiArray, 0);
+    int ntot=nr*nz*nphi;
+    double* JrBuffer = static_cast<double*>(PyArray_DATA(JrArray));
+    double* JzBuffer = static_cast<double*>(PyArray_DATA(JzArray));
+    double* JphiBuffer = static_cast<double*>(PyArray_DATA(JphiArray));
+    double convJ=conv->lengthUnit*conv->velocityUnit;
+    std::vector<double> Jr(nr),Jz(nz),Jphi(nphi);
+    for(int i=0;i<nr;i++)Jr[i]=JrBuffer[i]*convJ;
+    for(int i=0;i<nz;i++)Jz[i]=JzBuffer[i]*convJ;
+    for(int i=0;i<nphi;i++)Jphi[i]=JphiBuffer[i]*convJ;
+    std::vector<actions::Torus> Tv(ntot);
+    
+    try{
+        actions::TorusGenerator TG=ptrTG!=NULL?*ptrTG:actions::TorusGenerator(*pot);
+        PyReleaseGIL unlock;
+        #ifdef _OPENMP
+        #pragma omp parallel for
+        #endif
+        for(int i=0;i<nr;i++){
+            for(int j=0;j<nz;j++){
+                for(int k=0;k<nphi;k++){
+                    Tv[(i*nz+j)*nphi+k]=TG.fitTorus(actions::Actions(Jr[i],Jz[j],Jphi[k]));
+                }
+            }
+        }
+        self->TorusGrid3=std::shared_ptr<actions::TorusGrid3>(new actions::TorusGrid3(Jr,Jz,Jphi,Tv,TG));
+        Py_DECREF(JrArray);
+        Py_DECREF(JzArray);
+        Py_DECREF(JphiArray);
+        return 0;
+    }
+    catch(std::exception& ex) {
+        raisePythonException(ex, "Error in TorusGrid3 initialization: ");
+        return -1;
+    }
+    
+}
+
+class FncTorusGrid3_Torus: public BatchFunction {
+    PyObject** outputBuffer;
+    const actions::TorusGrid3 TG3;
+public:
+    FncTorusGrid3_Torus(PyObject* input,  const actions::TorusGrid3 _TG3) :
+        BatchFunction(input, /*input length*/ 3),TG3(_TG3)
+    {
+        npy_intp dims[] = {numPoints, 1};
+        if(numPoints != -1){  // output is not a single row
+            outputObject = PyArray_SimpleNew(1, dims, NPY_OBJECT);
+            outputBuffer=static_cast<PyObject**>(PyArray_DATA((PyArrayObject*)outputObject));
+        }else{
+            outputObject = (PyObject*)PyObject_New(TorusObject, &TorusType);
+        }
+    }
+
+    virtual void processPoint(npy_intp indexPoint)
+    {
+        std::shared_ptr<actions::Torus> ptrT(
+                new actions::Torus(TG3.T(convertActions(&inputBuffer[indexPoint*3]))));
+        if(numPoints==-1)outputObject=(PyObject*)createTorusObject(ptrT);
+        else outputBuffer[indexPoint]=createTorusObject(ptrT);
+    }
+};
+
+PyObject* TorusGrid3_Torus(PyObject* self, PyObject* args, PyObject* namedArgs)
+{
+    return FncTorusGrid3_Torus(args, *((TorusGrid3Object*)self)->TorusGrid3).run(/*chunk*/64);
+}
+
+static PyMethodDef TorusGrid3_methods[] = {
+    { "Torus", (PyCFunction)TorusGrid3_Torus, METH_VARARGS,
+      "Return interpolated Torus at a given actions or Tori from array of actions."},
+    { NULL }
+};
+
+static PyTypeObject TorusGrid3Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    "agama.TorusGrid3",
+    sizeof(TGObject), 0, (destructor)TorusGrid3_dealloc,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0,
+    Py_TPFLAGS_DEFAULT, docstringTorusGrid3,
+    0, 0, 0, 0, 0, 0, TorusGrid3_methods, 0, 0, 0, 0, 0, 0, 0,
+    (initproc)TorusGrid3_init
 };
 
 ///@}
@@ -4235,7 +4868,7 @@ public:
         double values[], df::DerivByActions *deriv=NULL, const double Jzcrit[]=NULL) const
     {
         ALLOC(3*npoints, double, act)
-        double Jzc[npoints];
+        std::vector<double> Jzc(npoints);
         for(size_t p=0; p<npoints; p++){
             unconvertActions(J[p], act + p*3);
             if(Jzcrit)Jzc[p]=Jzcrit[p]/(conv->lengthUnit*conv->velocityUnit);
@@ -4976,7 +5609,7 @@ int GalaxyModel_init(GalaxyModelObject* self, PyObject* args, PyObject* namedArg
     if(polint_obj==NULL) {  // no polar interpolator provided - create one internally
         self->polInterp_obj = (PolarInterpolatorObject*)PyObject_CallFunctionObjArgs(
             (PyObject*)PolarInterpolatorTypePtr, /*args*/ pot_obj, /*end args*/ NULL);
-        if(!self->af_obj)
+        if(!self->polInterp_obj)
             return -1;
     } else {  // use an existing action finder and increase its refcount
         Py_INCREF(polint_obj);
@@ -9372,6 +10005,30 @@ PyInit_agama(void)
     Py_INCREFx(&PolarInterpolatorType);
     PyModule_AddObject(thismodule, "PolarInterpolator", (PyObject*)&PolarInterpolatorType);
     PolarInterpolatorTypePtr = &PolarInterpolatorType;
+
+    ShellInterpolatorType.tp_new = PyType_GenericNew;
+    if(PyType_Ready(&ShellInterpolatorType) < 0) return NULL;
+    Py_INCREFx(&ShellInterpolatorType);
+    PyModule_AddObject(thismodule, "ShellInterpolator", (PyObject*)&ShellInterpolatorType);
+    ShellInterpolatorTypePtr = &ShellInterpolatorType;
+
+    TorusType.tp_new = PyType_GenericNew;
+    if(PyType_Ready(&TorusType) < 0) return NULL;
+    Py_INCREFx(&TorusType);
+    PyModule_AddObject(thismodule, "Torus", (PyObject*)&TorusType);
+    TorusTypePtr = &TorusType;
+
+    TGType.tp_new = PyType_GenericNew;
+    if(PyType_Ready(&TGType) < 0) return NULL;
+    Py_INCREFx(&TGType);
+    PyModule_AddObject(thismodule, "TorusGenerator", (PyObject*)&TGType);
+    TGTypePtr = &TGType;
+
+    TorusGrid3Type.tp_new = PyType_GenericNew;
+    if(PyType_Ready(&TorusGrid3Type) < 0) return NULL;
+    Py_INCREFx(&TorusGrid3Type);
+    PyModule_AddObject(thismodule, "TorusGrid3", (PyObject*)&TorusGrid3Type);
+    TorusGrid3TypePtr = &TorusGrid3Type;
 
     DistributionFunctionType.tp_new = PyType_GenericNew;
     if(PyType_Ready(&DistributionFunctionType) < 0) return NULL;

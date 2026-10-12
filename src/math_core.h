@@ -6,6 +6,7 @@
 #pragma once
 #include "math_base.h"
 #include <complex>
+#include <vector>
 
 namespace math{
 

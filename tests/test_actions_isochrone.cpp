@@ -6,7 +6,7 @@
     (and additionally for an arbitrary spherical potential)
 */
 #include "potential_analytic.h"
-#include "actions_isochrone.h"
+#include "actions_newisochrone.h"
 #include "actions_spherical.h"
 #include "actions_staeckel.h"
 #include "orbit.h"

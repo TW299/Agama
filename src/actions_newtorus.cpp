@@ -2,6 +2,9 @@
 #include "orbit.h"
 #include "math_fourier.h"
 #include "math_linalg.h"
+#include "utils.h"
+#include <fstream>
+#include <iostream>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -1281,27 +1284,92 @@ namespace actions {
 			rho += 1 / Jacobs[i];
 		return rho;
 	}
-	void Torus::write(FILE* ofile) const {
+	void Torus::write(const std::string &fileName) const {
+		std::ofstream file(fileName, std::ios_base::app);
 		double val1,val2;
 		PtrPointTransform PtrPT=ptrTM->getPointTrans();
 		int N=PtrPT->numParams();
-		std::vector<double> params(N);
+		int Nr=PtrPT->FourierSizer();
+		int Nz=PtrPT->FourierSizez();
+		std::vector<double> params(N),paramsr(Nr),paramsz(Nz);
 		ptrTM->getParams(&val1,&val2);
-		PtrPT->getParams(&params[0]);
-		fprintf(ofile, "%g %g %g %g %g %g %g %g %g %g\n",
-			J.Jr, J.Jz, J.Jphi, freqs.Omegar, freqs.Omegaz, freqs.Omegaphi,
-			E, params[0], val1,val2);
-		GF.write(ofile);
+		PtrPT->getParams(&params[0],&paramsr[0],&paramsz[0]);
+		file<<utils::pp(J.Jr,5)<<" "<<utils::pp(J.Jz,5)<<" "<<utils::pp(J.Jphi,5)<<
+		" "<<utils::pp(freqs.Omegar,5)<<" "<<utils::pp(freqs.Omegaz,5)<<" "<<utils::pp(freqs.Omegaphi,5)<<
+		" "<<utils::pp(E,5)<<" "<<utils::pp(val1,5)<<" "<<utils::pp(val2,5)<<"\n";
+		file<<utils::toString(N-1)<<" "<<utils::toString(Nr)<<" "<<utils::toString(Nz)<<" ";
+		ToyPotType TMType=ptrTM->getToyMapType();
+		if(TMType==ToyPotType::HO)file<<"HO\n";
+		else file<<"Isochrone\n";
+		for(int i=0;i<N;i++)file<<params[i]<<"\n";
+		for(int i=0;i<Nr;i++)file<<paramsr[i]<<"\n";
+		for(int i=0;i<Nz;i++)file<<paramsz[i]<<"\n";
+		GF.write(fileName);
 	}
-	void Torus::read(FILE* ifile){
-		double Delta, Js, b;
-		fscanf(ifile, "%lf %lf %lf %lf %lf %lf %lf %lf %lf %lf\n",
-			&J.Jr, &J.Jz, &J.Jphi, &freqs.Omegar, &freqs.Omegaz, &freqs.Omegaphi,
-			&E, &Delta, &Js, &b);
-		PTIso newPT(Delta);
-		Isochrone newIs(Js, b);
-		ptrTM=PtrToyMap(new ToyMapIso(newIs,newPT));
-		GF.read(ifile);
+	void Torus::read(const std::string &fileName){
+		std::ifstream ifile(fileName);
+		double val1, val2;
+		std::string buffer;
+		std::vector<std::string> fields;
+		std::vector<double> parsT,pr,pz;
+		int numPars=0,Nr=0,Nz=0;
+		int linenum=0;
+		ToyPotType TMtype=ToyPotType::Is;
+		while(std::getline(ifile,buffer)){
+			if(!buffer.empty()&&utils::isComment(buffer[0]))continue;
+			fields = utils::splitString(buffer, "#;, \t");
+			if(linenum==0&&fields.size()<9)printf("File in invalid format\n");
+			if(linenum==0){
+				J.Jr=utils::toDouble(fields[0]);
+				J.Jz=utils::toDouble(fields[1]);
+				J.Jphi=utils::toDouble(fields[2]);
+				freqs.Omegar=utils::toDouble(fields[3]);
+				freqs.Omegaz=utils::toDouble(fields[4]);
+				freqs.Omegaphi=utils::toDouble(fields[5]);
+				E=utils::toDouble(fields[6]);
+				val1=utils::toDouble(fields[7]);
+				val2=utils::toDouble(fields[8]);
+			}
+			else if(linenum==1){
+				if(fields.size()>=1)numPars=utils::toInt(fields[0]);
+				if(fields.size()>=2)Nr=utils::toInt(fields[1]);
+				if(fields.size()>=3)Nz=utils::toInt(fields[2]);
+				if(fields.size()>=4&&fields[3]=="HO"&&numPars==3)TMtype=ToyPotType::HO;
+				parsT.resize(numPars,0);
+				pr.resize(Nr,0);
+				pz.resize(Nz,0);
+			}
+			else if(linenum<numPars+2){
+				if(fields.size()>0)parsT[linenum-2]=utils::toDouble(fields[0]);
+			}
+			else if(linenum<Nr+numPars+2){
+				if(fields.size()>0)pr[linenum-numPars-2]=utils::toDouble(fields[0]);
+			}
+			else if(linenum<Nr+Nz+numPars+2){
+				if(fields.size()>0)pz[linenum-Nr-numPars-2]=utils::toDouble(fields[0]);
+			}
+			linenum+=1;
+		}
+		if(numPars>1){
+			if(TMtype==ToyPotType::Is){
+				math::ScalingInfTh sc(parsT[1]);
+				PTIso newPT(parsT[0],sc,pr,pz);
+				Isochrone newIs(val1,val2);
+				ptrTM=PtrToyMap(new ToyMapIso(newIs,newPT));
+			}else{
+				math::ScalingInfTh sc(parsT[1]);
+				math::ScalingInfTh scz(parsT[2]);
+				PTHarm newPT(parsT[0],sc,scz,pr,pz);
+				HarmonicOscillator newHarm(val1,val2);
+				ptrTM=PtrToyMap(new ToyMapHarm(newHarm,newPT));
+			}
+		}
+		else{
+			PTIso newPT(parsT[0],pr);
+			Isochrone newIs(val1,val2);
+			ptrTM=PtrToyMap(new ToyMapIso(newIs,newPT));
+		}
+		GF.read(fileName);
 	}
 
 	/* Gather all terms in the pH that are harmonics of the specified line
@@ -1329,18 +1397,14 @@ namespace actions {
 	}
 
 	TorusGenerator::TorusGenerator(const potential::BasePotential& _pot,
-		const double _tol, std::string _logfname) :
+		const double _tol, std::string _logfname,
+		potential::PtrShellInterpolator _shInt, potential::PtrPolarInterpolator _polInt) :
 		pot(_pot), 
-		polInt(potential::PolarInterpolator(_pot)),
-		shInt(potential::ShellInterpolator(_pot)),
+		shInt(_shInt!=NULL?*_shInt:potential::ShellInterpolator(_pot)),
+		polInt(_polInt!=NULL?*_polInt:potential::PolarInterpolator(_pot)),
 		defaultTol(_tol),
 	    invPhi0(1. / _pot.value(coord::PosCyl(0, 0, 0))),
 	    logfname(_logfname), tmax(250) {
-		FILE* logfile = NULL;
-		if(logfname.size()>0){
-			logfile=fopen(logfname.c_str(), "w");
-			//printf("I can't open logfile %s\n", logfname.c_str());
-			fclose(logfile);}
 		//We use mapHJr defined in actions_spherical to create
 		//2d splines relating E, Jr, L
 		math::QuinticSpline2d interpEJr;
@@ -1415,9 +1479,9 @@ namespace actions {
 	}
 
 	void writeClosed(std::vector<coord::PosVelCyl>& shell, Actions J, PtrToyMap& TM, PtrToyMap& baldTM) {
-		FILE* ofile=fopen("writeClosed.dat", "w");
+		std::ofstream file("writeClosed.dat");
 		int npt = 200;
-		fprintf(ofile, "%d\n", npt);
+		file<<utils::toString(npt)<<"\n";
 		std::vector<coord::PosMomCyl> Rzr, Rzt;
 		for (int i = 0; i < npt; i++) {//draw images of shell isochrone 
 			double xr, yr, xt, yt, theta = 2 * M_PI * i / (double)npt;
@@ -1425,21 +1489,20 @@ namespace actions {
 			xr = Rzr.R; yr = Rzr.pR;
 			coord::PosMomCyl Rzt(TM->from_aaT(J, Angles(1, theta, 0)));
 			xt = Rzt.z; yt = Rzt.pz;
-			fprintf(ofile, "%f %f %f %f\n", xr, yr, xt, yt);
+			file<<utils::pp(xr,5)<<" "<<utils::pp(yr,5)<<" "<<utils::pp(xt,5)<<" "<<utils::pp(yt,5)<<"\n";
 		};
-		fprintf(ofile, "%zd\n", shell.size());
+		file<<utils::toString(shell.size())<<"\n";
 		for (int i = 0; i < shell.size(); i++) {
-			fprintf(ofile, "%f %f %f %f\n",
-				shell[i].R, shell[i].vR, shell[i].z, shell[i].vz);
+			file<<utils::pp(shell[i].R,5)<<" "<<utils::pp(shell[i].vR,5)<<" "<<utils::pp(shell[i].z,5)<<" "<<utils::pp(shell[i].vz,5)<<"\n";
 		}
-		fclose(ofile);
+		file.close();
 	}
 	PtrToyMap TorusGenerator::chooseTM(GenFncFit& GFF0,
 					   std::vector<double>& params,
 					   const Actions& J, double& Jscale,
 					   double& freqScale, double& Rsh,
 					   double& Hdisp, ToyPotType ToyMapType,
-					   FILE* logfile,
+					   std::ofstream *logfile,
 					  const int Nn0, const int Nnr0,const double tol) const {
 		const double L = fabs(J.Jphi) + J.Jz, Xip=fabs(J.Jphi)/L;
 		const double Jtot = L + J.Jr;
@@ -1470,12 +1533,11 @@ namespace actions {
 					ToyMapType = J.Jz>1.1*Jzcrit? ToyPotType::Is :
 						ToyPotType::HO;
 					if (logfile) {
-						if (ToyMapType == ToyPotType::Is)
-							fprintf(logfile, "Using Isochrone\n");
-						else fprintf(logfile, "Using Harmonic Oscillator\n");
-						fprintf(logfile, "box loop orbit transition at this Jr is Jz(Jr)=%f\n", Jzcrit);
-					if (fabs(Jzcrit - J.Jz) < 0.2 * Jzcrit)
-						fprintf(logfile, "warning:very close to box loop orbit transition. This will lead to inaccurate results\n");
+						if (ToyMapType == ToyPotType::Is)(*logfile)<< "Using Isochrone\n";
+						else (*logfile)<< "Using Harmonic Oscillator\n";
+						(*logfile)<< "Box loop orbit transition at this Jr is Jz(Jr)="+utils::pp(Jzcrit,5)<<"\n";
+					if (fabs(Jzcrit - J.Jz) < 0.2 * Jzcrit)(*logfile)
+						<<"Warning: very close to box loop orbit transition. This will lead to inaccurate results\n";
 					}
 				}
 			}
@@ -1543,6 +1605,7 @@ namespace actions {
 			if(rel1>rel2&&rel2<1e-4){
 				Is=Isochrone(Js_iso2,b_iso);
 				rel=rel2;
+				Js_iso=Js_iso2;
 			}
 			fitmap fm(Nn, Nnr, J, Is, pot, Rs, Delta);
 			if(err1||err2){
@@ -1557,22 +1620,20 @@ namespace actions {
 			std::vector<double> pr(Nnr), p(Nn);
 			for (int i = 0; i < Nnr; i++) {
 				pr[i] = params3[i];
-				if (logfile && i==0) fprintf(logfile, "paramsr: %f", pr[i]);
-				else if(logfile) fprintf(logfile," %f",pr[i]);
+				if (logfile && i==0) (*logfile)<<"paramsr:\n"<<utils::pp(pr[i],5)<<"\n";
+				else if(logfile) (*logfile)<<utils::pp(pr[i],5)<<"\n";
 			}
-			if(logfile) fprintf(logfile,"\n");
 			for (int i = 0; i < Nn; i++){
 				p[i] = params3[i + Nnr];
-				if (logfile && i==0) fprintf(logfile, "paramstheta: %f", p[i]);
-				else if(logfile) fprintf(logfile," %f",p[i]);
+				if (logfile && i==0) (*logfile)<<"paramstheta:\n"<<utils::pp(p[i],5)<<"\n";
+				else if(logfile) (*logfile)<<utils::pp(p[i],5)<<"\n";
 			}
 			if(fitIs){
 				Js_iso=pow_2(params3[Nn+Nnr]);
 				b_iso=pow_2(params3[Nn+Nnr+1]);
 				Is=Isochrone(Js_iso,b_iso);
 			}
-			if (logfile) fprintf(logfile, "\nJs, b: %f %f Delta Rs: %f %f\n",
-				Js_iso, b_iso, Delta, Rs);
+			if (logfile) (*logfile)<<"Js, b: "<<utils::pp(Js_iso,5)<<" "<<utils::pp(b_iso,5)<<" Delta, Rs: "<<utils::pp(Delta,5)<<" "<<utils::pp(Rs,5)<<"\n";
 			math::ScalingInfTh sc(Rs);
 			PTIso PT(Delta,sc,p,pr);
 			TM=PtrToyMap(new ToyMapIso(Is,PT));
@@ -1608,21 +1669,20 @@ namespace actions {
 			std::vector<double> p(Nnr, 0), pzv(Nn, 0);
 			for (int i = 0;i < Nnr;i++) {
 				p[i] = params2[i];
-				if (logfile && i==0) fprintf(logfile, "paramsr: %f", p[i]);
-				else if(logfile) fprintf(logfile," %f",p[i]);
+				if (logfile && i==0) (*logfile)<<"paramsr:\n"+utils::pp(p[i],5)+"\n";
+				else if(logfile) (*logfile)<<utils::pp(p[i],5)<<"\n";
 			}
-			if(logfile) fprintf(logfile,"\n");
 			for (int i = 0;i < Nn;i++) {
 				pzv[i] = params2[i+Nnr];
-				if (logfile && i==0) fprintf(logfile, "paramsz: %f\n", pzv[i]);
-				else if(logfile) fprintf(logfile," %f",p[i]);
+				if (logfile && i==0) (*logfile)<<"paramsz:\n"<<utils::pp(pzv[i],5)<<"\n";
+				else if(logfile) (*logfile)<<utils::pp(pzv[i],5)<<"\n";
 			}
 			if(fitHO){
 				omegaR=pow_2(params2[Nn+Nnr]);
 				omegaz=pow_2(params2[Nn+Nnr+1]);
 				os=HarmonicOscillator(omegaR,omegaz);
 			}
-			if (logfile) fprintf(logfile, "\nHO freqs: %f %f\n", omegaR, omegaz);
+			if(logfile) (*logfile)<<"Omegax, Omegaz: "<<utils::pp(omegaR,5)<<" "<<utils::pp(omegaz,5)<<" Delta, Rs: "<<utils::pp(Delta,5)<<" "<<utils::pp(Rs,5)<<"\n";
 			math::ScalingInfTh sc(Rs);
 			math::ScalingInfTh scz(Rs);
 			PTHarm PT(Delta,sc,scz,pzv,p);
@@ -1649,10 +1709,11 @@ namespace actions {
 
 	Torus TorusGenerator::fitTorus(const Actions& J, const double tighten,
 				       const ToyPotType ToyMapType) const {
-		FILE* logfile = NULL;
-		if(logfname.size()>0){
-			logfile=fopen(logfname.c_str(), "a");
-			fprintf(logfile, "\nStarting on actions (%f %f %f)\n", J.Jr, J.Jz, J.Jphi);
+		bool needlogFile=logfname.size()>0;
+		std::ofstream lfile;
+		if(needlogFile){
+			lfile=std::ofstream(logfname,std::ios_base::app);
+			lfile<<"\nStarting on actions ("+utils::pp(J.Jr,5)+" "+utils::pp(J.Jz,5)+" "+utils::pp(J.Jphi,5)+")\n";
 		}
 		int nrmax = 8, nzmax = 6;// nzmax must be even
 		GenFncIndices indices = makeGridIndices(nrmax, nzmax);
@@ -1663,7 +1724,7 @@ namespace actions {
 		double Jscale, freqScale, Rsh, HdispTM;
 		double tol = defaultTol * tighten;
 		PtrToyMap ptrTM(chooseTM(GFF0, params, J, Jscale, freqScale, Rsh,
-					 HdispTM, ToyMapType, logfile,5,5,tol));
+					 HdispTM, ToyMapType, needlogFile?&lfile:NULL,5,5,tol));
 		if(ptrTM->getToyMapType()==ToyPotType::None){
 			torusFitter TF(J, pot, freqScale, ptrTM, GFF0);
 			for(int i=0; i<params.size(); i++)
@@ -1717,15 +1778,18 @@ namespace actions {
 		std::string TMtype = ptrTM->getToyMapType()==ToyPotType::HO? "HO" : "Is";
 		//printf("With %s TM Hdisp from %e to %e after %d expansions\n",
 		//       TMtype.c_str(), rep[0], Hdisp,Loop);
-		if (!converged && logfile) {
-			fprintf(logfile, "fitTorus failed to converge: %7.3e vs %7.3e target. ",
-				  Hdisp, Htarget);
-			fprintf(logfile, "%zd terms", indices.size());
-			fprintf(logfile, "\nNANfracs: %f %f, resids:\n", NANfrac, NANbar);
-			for (int i = 0; i < rep.size(); i++) fprintf(logfile, "%7.2e ", rep[i]); printf("\n");
+		if (!converged && needlogFile) {
+			lfile<<"fitTorus failed to converge:"<<utils::pp(Hdisp,6)<<" vs "<<utils::pp(Htarget,6)<<" target. ";
+			lfile<<utils::toString(indices.size())+" terms";
+			lfile<<"\nNANfracs:"<<utils::pp(NANfrac,6)<<" "<<utils::pp(NANbar,6)<<"\nresids:";
+			for (int i = 0; i < rep.size(); i++){
+				lfile<<utils::pp(rep[i],6);
+				if(i<rep.size()-1)lfile<<" ";
+				else lfile<<"\n";
+			}
 		}
-		else if(logfile){
-			fprintf(logfile,"fitTorus converged after %d iterations",Loop+1);
+		else if(needlogFile){
+			lfile<<"fitTorus converged after "+utils::toString(Loop+1)<<" iterations\n";
 		}
 		torusFitter TF(J, pot, freqScale, ptrTM, GFF);
 		Frequencies freqs;
@@ -1734,15 +1798,16 @@ namespace actions {
 		Hdisp = TF.fitAngleMap(&params[0], Hbar, freqs, dPdJ,negJr,negJz);
 		params.resize(indices.size()); dPdJ.resize(indices.size());
 		GenFnc G(indices, params, dPdJ);
-		if(logfile) fclose(logfile);
+		if(needlogFile)lfile.close();
 		return Torus(J, freqs, G, ptrTM, Hbar, negJr, negJz);
 	}
 	Torus TorusGenerator::fitTorusNoFourier(const Actions& J, const double tighten,
 				       const ToyPotType ToyMapType) const {
-		FILE* logfile = NULL;
-		if(logfname.size()>0){
-			logfile=fopen(logfname.c_str(), "a");
-			fprintf(logfile, "\nStarting on actions (%f %f %f)\n", J.Jr, J.Jz, J.Jphi);
+		std::ofstream lfile;
+		bool needlogFile=logfname.size()>0;
+		if(needlogFile){
+			lfile=std::ofstream(logfname,std::ios_base::app);
+			lfile<<"\nStarting on actions ("+utils::pp(J.Jr,5)+" "+utils::pp(J.Jz,5)+" "+utils::pp(J.Jphi,5)+")\n";
 		}
 		int nrmax = 6, nzmax = 4;// nzmax must be even
 		GenFncIndices indices = makeGridIndices(nrmax, nzmax);
@@ -1751,7 +1816,7 @@ namespace actions {
 		GenFncFit GFF0(indices, timesr, timesz, J);
 		double Jscale, freqScale, Rsh, HdispTM;
 		PtrToyMap ptrTM(chooseTM(GFF0, params, J, Jscale, freqScale, Rsh,
-					 HdispTM, ToyMapType, logfile, 0, 0));
+					 HdispTM, ToyMapType, &lfile, 0, 0));
 		double tolerance = 1e-9;//controls optimisation of the given Sn
 		double tol = defaultTol * tighten;
 		double Hbar, Hdisp = 1e20, Htarget = tol * freqScale * Jscale;
@@ -1790,18 +1855,16 @@ namespace actions {
 			}
 			Loop++;
 		} while (Loop < MaxLoop);
-		if(stuck){
-			printf("Quit early because Hvar not decreasing\n");
-			for(int i=0;i<Loop;i++) printf("%g ",rep[i]);
-		}
 		GenFncFit GFF(indices, 2*timesr, 2*timesz, J);
-		printf("Hdisp %e after %d expansions\n", Hdisp, Loop);
-		if (!converged && logfile) {
-			fprintf(logfile, "fitTorus failed to converge: %7.3e vs %7.3e target. ",
-				  Hdisp, Htarget);
-			fprintf(logfile, "%zd terms", indices.size());
-			fprintf(logfile, "\nNANfracs: %f %f, resids:\n", NANfrac, NANbar);
-			for (int i = 0; i < rep.size(); i++) fprintf(logfile, "%7.2e ", rep[i]); printf("\n");
+		if (!converged && needlogFile) {
+			lfile<<"fitTorus failed to converge:"<<utils::pp(Hdisp,6)<<" vs "<<utils::pp(Htarget,6)<<" target. ";
+			lfile<<utils::toString(indices.size())+" terms";
+			lfile<<"\nNANfracs:"<<utils::pp(NANfrac,6)<<" "<<utils::pp(NANbar,6)<<"\nresids:";
+			for (int i = 0; i < rep.size(); i++){
+				lfile<<utils::pp(rep[i],6);
+				if(i<rep.size()-1)lfile<<" ";
+				else lfile<<"\n";
+			}
 		}
 		torusFitter TF(J, pot, freqScale, ptrTM, GFF);
 		Frequencies freqs;
@@ -1810,15 +1873,16 @@ namespace actions {
 		Hdisp = TF.fitAngleMap(&params[0], Hbar, freqs, dPdJ,negJr,negJz);
 		params.resize(indices.size()); dPdJ.resize(indices.size());
 		GenFnc G(indices, params, dPdJ);
-		if(logfile) fclose(logfile);
+		if(needlogFile) lfile.close();
 		return Torus(J, freqs, G, ptrTM, Hbar, negJr, negJz);
 	}
 
 	Torus TorusGenerator::fitBaseTorus(const Actions& J, const double tighten, const ToyPotType ToyMapType) const {
-		FILE* logfile = NULL;
-		if(logfname.size()>0){
-			logfile=fopen(logfname.c_str(), "a");
-			fprintf(logfile, "\nStarting on actions (%f %f %f)\n", J.Jr, J.Jz, J.Jphi);
+		std::ofstream lfile;
+		bool needlogFile=logfname.size()>0;
+		if(needlogFile){
+			lfile=std::ofstream(logfname,std::ios_base::app);
+			lfile<<"\nStarting on actions ("+utils::pp(J.Jr,5)+" "+utils::pp(J.Jz,5)+" "+utils::pp(J.Jphi,5)+")\n";
 		}
 		int nrmax = 2, nzmax = 6;// nzmax must be even
 		GenFncIndices indices = makeGridIndices(nrmax, nzmax);
@@ -1828,7 +1892,7 @@ namespace actions {
 		double Jscale, freqScale, Rsh, HdispTM;
 		PtrToyMap ptrTM(chooseTM(GFF0, params, J, Jscale, freqScale, Rsh,
 					 HdispTM, ToyMapType));
-		if(logfile) fclose(logfile);
+		if(needlogFile) lfile.close();
 		return giveBaseTorus(J, ptrTM);
 	}
 
@@ -1901,17 +1965,17 @@ namespace actions {
 			Torus T2 = interpTorus(0.5, Tgrd.back(), T1);
 			double frat1 = T2.freqs.Omegar / T2.freqs.Omegaz;
 			Jnext.Jz = Jnext.Jz + dJr * frat - dJr * frat1;
-			printf("Next Jr/Jz: %f Rsh: %f\n", Jnext.Jr / Jnext.Jz, getRsh(Jnext));
 			Tgrd.push_back(fitTorus(Jnext));
 		}
 		return Tgrd;
 	}
-
-	ActionAngles ActionFinderTG::actionAngles(const coord::PosVelCyl& point, Frequencies* freq) const {
-		Torus T;
-		ActionAngles aa(actionAnglesTorus(point, T));
-		if (freq) *freq = T.freqs;
-		return aa;
+	void ActionFinderTG::eval(const coord::PosVelCyl& point,
+        Actions* act, Angles* ang, Frequencies* freq) const{
+			Torus T;
+			ActionAngles aa(actionAnglesTorus(point, T));
+			if (freq) *freq = T.freqs;
+			if(act)*act=aa;
+			if(ang)*ang=aa;
 	}
 	ActionAngles ActionFinderTG::actionAnglesTorus(
 		const coord::PosVelCyl& point, Torus& T) const {

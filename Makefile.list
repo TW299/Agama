@@ -26,8 +26,8 @@ SOURCES   = interface_c.cpp \
             math_spline.cpp \
             particles_io.cpp \
 	    actions_newtorus.cpp \
-	    actions_newisochrone.cpp\
-	    actions_harmonicoscillator.cpp\
+	    actions_newisochrone.cpp \
+	    actions_harmonicoscillator.cpp \
 	    actions_newgenfnc.cpp\
 	    actions_toymap.cpp \
             actions_factory.cpp \
@@ -35,7 +35,7 @@ SOURCES   = interface_c.cpp \
             actions_spherical.cpp \
             actions_staeckel.cpp \
 	    actions_staeckel3d.cpp \
-	    actions_torusmapper.cpp\
+	    actions_torusmapper.cpp \
             coord.cpp \
             df_base.cpp \
             df_disk.cpp \
@@ -50,6 +50,9 @@ SOURCES   = interface_c.cpp \
             galaxymodel_selfconsistent.cpp \
             galaxymodel_spherical.cpp \
             galaxymodel_velocitysampler.cpp \
+	    obs_base.cpp \
+	    obs_dust.cpp \
+	    obs_los.cpp \
             orbit.cpp \
             orbit_variational.cpp \
             potential_analytic.cpp \
@@ -77,13 +80,42 @@ SOURCES   = interface_c.cpp \
             utils_config.cpp \
 
 # test and example programs
-TESTSRCS  = test_galaxymodel.cpp \
-	    test_actions.cpp \
+TESTSRCS  = test_math_core.cpp \
+            test_math_linalg.cpp \
+            test_math_spline.cpp \
+            test_coord.cpp \
+            test_units.cpp \
+            test_utils.cpp \
+            test_orbit_integr.cpp \
+            test_orbit_variational.cpp \
+            test_potentials.cpp \
+            test_potential_expansions.cpp \
+            test_potential_modifiers.cpp \
+            test_actions_isochrone.cpp \
+            test_actions_spherical.cpp \
+            test_actions_staeckel.cpp \
+            test_actions_torus.cpp \
+            test_action_finder.cpp \
+            test_df_halo.cpp \
+            test_df_spherical.cpp \
+            test_density_grid.cpp \
+            test_losvd.cpp \
+            test_galaxymodel.cpp \
             example_actions_nbody.cpp \
             example_df_fit.cpp \
             example_doublepowerlaw.cpp \
             example_self_consistent_model.cpp \
             example_self_consistent_model_mw.cpp \
+            mkspherical.cpp \
+            phaseflow.cpp \
+            raga.cpp \
+	    testTorusGenerator.cpp \
+	    testAFTG.cpp \
+            example_actions_nbody.cpp \
+            example_df_fit.cpp \
+            example_doublepowerlaw.cpp \
+            example_self_consistent_model.cpp \
+            example_self_consistent_model_mw.cpp \
+	    example_stream.cpp \
 
 TESTFORTRAN = test_fortran.f
-            

@@ -139,21 +139,47 @@ namespace actions {
 		return strngth;
 	}
 
-	void GenFnc::write(FILE* ofile) const {
-		fprintf(ofile, "%zd\n", indices.size());
+	void GenFnc::write(const std::string &fileName) const {
+		std::ofstream ofile(fileName,std::ios_base::app);
+		ofile<<"GenFunction ";
+		ofile<<utils::toString(indices.size())<<"\n";
 		for (int i = 0; i < indices.size(); i++)
-			fprintf(ofile, "%d %d %d %g %g %g %g\n",
-				indices[i].mr, indices[i].mz, indices[i].mphi,
-				values[i], derivs[i].Jr, derivs[i].Jz, derivs[i].Jphi);
+			ofile<<utils::toString(indices[i].mr)<<" "<<utils::toString(indices[i].mz)<<" "
+			<<utils::toString(indices[i].mphi)<<" "<<utils::pp(values[i],5)<<" "<<utils::pp(derivs[i].Jr,5)
+			<<" "<<utils::pp(derivs[i].Jz,5)<<" "<<utils::pp(derivs[i].Jphi,5)<<"\n";
 	}
-	void GenFnc::read(FILE* ifile) {
+	void GenFnc::read(const std::string &fileName) {
+		std::ifstream ifile(fileName);
 		int nt;
-		fscanf(ifile, "%d", &nt);
-		indices.resize(nt); values.resize(nt); derivs.resize(nt);
-		for (int i = 0; i < indices.size(); i++)
-			fscanf(ifile, "%d %d %d %lg %lg %lg %lg\n",
-				&indices[i].mr, &indices[i].mz, &indices[i].mphi,
-				&values[i], &derivs[i].Jr, &derivs[i].Jz, &derivs[i].Jphi);
+		std::vector<std::string> fields;
+		std::string buffer;
+		int index=-1;
+		while(std::getline(ifile,buffer)){
+			if(!buffer.empty()&&utils::isComment(buffer[0]))continue;
+			fields = utils::splitString(buffer, "#;, \t");
+			if(index>=0){
+				if(fields.size()<7)printf("incorrect file format\n");
+				else{
+					indices[index].mr=utils::toInt(fields[0]);
+					indices[index].mz=utils::toInt(fields[1]);
+					indices[index].mphi=utils::toInt(fields[2]);
+					values[index]=utils::toDouble(fields[3]);
+					derivs[index].Jr=utils::toDouble(fields[4]);
+					derivs[index].Jz=utils::toDouble(fields[5]);
+					derivs[index].Jphi=utils::toDouble(fields[6]);
+					index++;
+				}
+			}
+			if(fields.size()>0&&fields[0]=="GenFunction"){
+				if(fields.size()>1){
+					index=0;
+					nt=utils::toInt(fields[1]);
+					indices.resize(nt);
+					values.resize(nt,0);
+					derivs.resize(nt);
+				}
+			}
+		}
 	}
 	void GenFnc::print(void) const {
 		for (int i = 0; i < values.size(); i++)
@@ -363,21 +389,36 @@ namespace actions {
 			printf("(%d %d %d) %g  ", indices[i].mr, indices[i].mz, indices[i].mphi, params[i]);
 		printf("\n");
 	}
-	void GenFncFit::write(FILE* ofile, const std::vector<double>& params) const {
-		fprintf(ofile, "%zd\n", indices.size());
+	void GenFncFit::write(const std::string& fileName, const std::vector<double>& params) const {
+		std::ofstream file(fileName,std::ios_base::app);
+		file<<utils::toString(indices.size())<<"\n";
 		for (int i = 0; i < indices.size(); i++)
-			fprintf(ofile, "%d %d %d %g\n", indices[i].mr, indices[i].mz, indices[i].mphi, params[i]);
+			file<<utils::toString(indices[i].mr)<<" "<<utils::toString(indices[i].mz)<<" "<<utils::toString(indices[i].mphi)<<" "<<utils::pp(params[i],5)<<"\n";
 	}
-	void GenFncFit::read(FILE* ifile, std::vector<double>& params) {
+	void GenFncFit::read(const std::string& fileName, std::vector<double>& params) {
+		std::ifstream ifile(fileName);
 		indices.clear(); params.clear();
 		int mr, mz, mphi; double p;
-		int sI; fscanf(ifile, "%d", &sI);
-		for (int i = 0; i < sI; i++) {
-			fscanf(ifile, "%d %d %d %lg", &mr, &mz, &mphi, &p);
-			indices.push_back(GenFncIndex(mr, mz, mphi));
-			params.push_back(p);
+		int sI=0;
+		int index=-1;
+		std::string buffer;
+		std::vector<std::string> fields;
+		while(std::getline(ifile,buffer)){
+			if(!buffer.empty()&&utils::isComment(buffer[0]))continue;
+			fields = utils::splitString(buffer, "#;, \t");
+			if(index==-1&&fields.size()>0){
+				sI=utils::toInt(fields[0]);
+				index=0;
+			}else if(fields.size()>=4){
+				mr=utils::toInt(fields[0]);
+				mz=utils::toInt(fields[1]);
+				mphi=utils::toInt(fields[2]);
+				p=utils::toDouble(fields[3]);
+				indices.push_back(GenFncIndex(mr, mz, mphi));
+				params.push_back(p);
+				index++;
+			}
 		}
-		printf("Read %zd terms\n", params.size());
 	}
 
 	GenFncIndices GenFncFit::expand(std::vector<double>& params/*, GenFncFitFracs& fracs,bool fracts*/)

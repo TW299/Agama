@@ -1,6 +1,8 @@
 #include "potential_interpolators.h"
 #include "actions_focal_distance_finder.h"
 #include "utils.h"
+#include <fstream>
+#include <iostream>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -42,7 +44,7 @@ double fitFocalDistanceShellOrbit(const std::vector<coord::PosVelCyl>& traj)
 	//a hyperbola is signalled by result[0]<0 
 	math::linearMultiFit(coefs, rhs, NULL, result);
 	//printf("R(%g %g %g)",result[0]-1,result[1],result[1] * (1. - result[0]));
-	return sqrt(fmax(0,result[1] * (1 - result[0])));
+	return sqrt(fmax(0,result[1] * (1 - 1/result[0])));
 //	return result[0]>1? sqrt( fmax( result[1] * (1 - 1/result[0]), 0) ) :
 //			sqrt(fabs(result[1]));
 }
@@ -194,6 +196,17 @@ actions::Actions BoxLoopTrAct(const potential::BasePotential& pot, double E) {
 	//Get Jfast=Jx+Jz=2*Jr+Jz from motion along the z axis
 	double Jfast = 2 * math::integrateGK(math::ScaledIntegrand<math::ScalingCub>
 					     (math::ScalingCub(0, zmax), pzt), 0, 1, 1e-8) / M_PI;
+	if(2*Jr/Jfast<0.1&&dev<0.5*x0){//If Jr too small check if we have a harmonci oscillator at resonance
+		coord::GradCyl dPhi;
+		coord::HessCyl d2Phi;
+		double R1=x0;
+		pot.eval(coord::PosCyl(R1,0,0),NULL,&dPhi,&d2Phi);
+		double nu2=d2Phi.dz2,f2=d2Phi.dR2;
+		double omega2=dPhi.dR/R1;
+		if(abs(f2/omega2-1)<1e-4&&abs(nu2/omega2-1)<1e-4){//Then it is spherical as nu2=omega2 and harmonic oscillator
+			Jr=.5*Jfast;
+		}
+	}
 	double Jz = Jfast - 2 * Jr;
 	if(Jz<0){
 		Jz=0;
@@ -391,11 +404,10 @@ void isMonotone(std::vector<double> x){
 }
 ShellInterpolator::ShellInterpolator(const BasePotential& pot,
 					 const std::string logfname){
-	FILE* logfile = NULL;
-	if(logfname.size()>0){
-		logfile=fopen(logfname.c_str(), "w");
-			//printf("I can't open logfile %s\n", logfname.c_str());
-		//else printf("logfile %s opened\n",logfname.c_str());
+	bool needLogFile=logfname.size()>0;
+	std::ofstream lfile;
+	if(needLogFile){
+		lfile=std::ofstream(logfname);
 	}
 	const double invPhi0 = 1/pot.value(coord::PosCyl(0,0,0));
 	std::vector<double> gridR = potential::createInterpolationGrid
@@ -444,7 +456,7 @@ ShellInterpolator::ShellInterpolator(const BasePotential& pot,
 				std::vector<coord::PosVelCyl> shell;
 				double Rsh, FD0 = estimateFocalDistanceShellOrbit
 					(pot, E, Jphi, &Rsh, &Jz, &shell);
-				//printf("FD:%f\n",FD0);
+				if(potential::isSpherical(pot)) FD0=0;
 				double FD = FD0;
 				//if(iXi==0) writeShell(iE,Rsh,FD0,shell);
 				grid2dDE(iE, iXi) = FD;
@@ -485,11 +497,10 @@ ShellInterpolator::ShellInterpolator(const BasePotential& pot,
 		grid2dDL(sizeE-1, iXi) = grid2dDL(sizeE-2,iXi);
 		grid2dRL(sizeE-1, iXi) = R_circ(pot, gridE[sizeE-1]);// Rshell = Rcirc
 	}
-	if(logfile){
-		fprintf(logfile,"%d\n",sizeE);
-		fprintf(logfile,"  E  Delta(E,0) Rsh(E,0) R(E,0)\n");      
-		for(int i=0; i<sizeE; i++) fprintf(logfile,"%g %g %g %g\n",
-			gridE[i],grid2dDE(i,0),grid2dRE(i,0),gridR[i]);
+	if(needLogFile){
+		lfile<<utils::toString(sizeE)<<"\n";
+		lfile<<"  E  Delta(E,0) Rsh(E,0) R(E,0)\n";
+		for(int i=0; i<sizeE; i++)lfile<<utils::pp(gridE[i],5)<<" "<<utils::pp(grid2dDE(i,0),5)<<" "<<utils::pp(gridR[i],5)<<"\n";
 	}
 	//grid2dD contains D on regular grid in Xi but irregular
 	//values of L that are stored in grid2dL
@@ -519,7 +530,7 @@ ShellInterpolator::ShellInterpolator(const BasePotential& pot,
 	interpRE = math::LinearInterpolator2d(gridEscaled, gridXiscaled, grid2dRE);
 	interpDL = math::LinearInterpolator2d(gridLscaled, gridXiscaled, grid2dDL);
 	interpRL = math::LinearInterpolator2d(gridLscaled, gridXiscaled, grid2dRL);
-	if(logfile) fclose(logfile);
+	if(needLogFile) lfile.close();
 }
 PolarInterpolator::PolarInterpolator(const potential::BasePotential& pot){
 					 //const PtrShellInterpolator PtrShellI) {
@@ -582,7 +593,9 @@ PolarInterpolator::PolarInterpolator(const potential::BasePotential& pot){
 					Ifind fI(.5 * M_PI * gridJz[index-N+1], pot, gridE[index-N+1]);
 					double zmax0 = potential::z_max(pot, gridE[index]);
 					std::vector<double> zmaxs(N-1);
-					z0 = math::findRoot(fI, 0, zmax0, 1e-6);
+					z0 = 0;
+					if(fI(zmax0)>0)z0=zmax0;
+					else z0=math::findRoot(fI, 0, zmax0, 1e-6);
 					std::vector<double> x(N - 1), y(N - 1);
 					for (int j = 0;j < N-1;j++) {
 						int j1 = index + j - N + 2;
@@ -634,7 +647,8 @@ PolarInterpolator::PolarInterpolator(const potential::BasePotential& pot){
     //*/
 	
 	//coeffsJz = math::fitPoly(15, gridJfScaled, gridJz);
-}double estimateFocalDistanceShellOrbit(
+}
+double estimateFocalDistanceShellOrbit(
 					   const potential::BasePotential& poten, double E, double Jphi,
 					   double* _Rshell, double* _Jz, std::vector<coord::PosVelCyl>* shell)
 {
@@ -643,7 +657,6 @@ PolarInterpolator::PolarInterpolator(const potential::BasePotential& pot){
 	//double timeCross = 5*pow_2(Rmin)/Jphi, Jz;
 	double Rbar=.5*(Rmin+Rmax), Jz;
 	double timeCross = 5*pow_2(Rbar)/(2*(E-poten.value(coord::PosCyl(Rbar,0,0))));
-	//if(Jphi<1e-4) printf("Rmin..%g %g %g %g\n",Rmin,Rmax,Jphi,timeCross);
 	std::vector<std::pair<coord::PosVelCyl,double> > traj;
 	FindClosedOrbitRZplane finder(poten, E, Jphi, Rmin, Rmax, timeCross, traj, Jz);
     // locate the radius of a shell orbit;  as a by-product, store the orbit in 'traj'
@@ -655,10 +668,9 @@ PolarInterpolator::PolarInterpolator(const potential::BasePotential& pot){
 	
 //#define OLD_METHOD 1
 #ifdef OLD_METHOD
-	/*if(traj.size() >= 2){
+	if(traj.size() >= 2){
 	// now find the best-fit value of delta for this orbit
 		FD = fitFocalDistanceShellOrbit(*shell);
-		printf("FD:%f\n",FD);
 	} else {
 	// something went wrong; use a backup solution
 		if(!isFinite(Rshell))
@@ -670,9 +682,6 @@ PolarInterpolator::PolarInterpolator(const potential::BasePotential& pot){
             coord::PosCyl(Rshell,Rshell*ACCURACY_RSHELL, 0)))
 		
 	}
-			//*/
-	FD = actions::estimateFocalDistancePoints(poten, std::vector<coord::PosCyl>(1,
-            coord::PosCyl(Rshell, /* z=very small number */ Rshell*ACCURACY_RSHELL, 0)));
 #else
 	double Phi;
 	coord::GradCyl grad;

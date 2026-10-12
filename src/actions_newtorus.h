@@ -99,8 +99,8 @@ namespace actions {
 			const double tol = 1e-5) const;
 		/* returns density contributed at location */
 		double density(const coord::PosCyl&) const;
-		void write(FILE*) const;
-		void read(FILE*);
+		void write(const std::string& fileName) const;
+		void read(const std::string& fileName);
 	};
 
 	/* The class of tori that include perturbing Hamiltonians. */
@@ -136,8 +136,8 @@ namespace actions {
 		const potential::BasePotential& pot;
 		//potential::PtrPolarInterpolator polInt;
 		//potential::PtrShellInterpolator ShInt;
-		const potential::PolarInterpolator polInt;
 		const potential::ShellInterpolator shInt;
+		const potential::PolarInterpolator polInt;
 		const double defaultTol, invPhi0;
 		math::QuinticSpline2d interpJrE;//Esc(Q,Y) for planar orbit, Q=log(Lz+Jr),Y=Lz/(Lz+Jr). Esc=log(1/Phi(0)-1/E)
 		std::string logfname;
@@ -157,13 +157,14 @@ namespace actions {
 		/* Creator of tori in given potential. GF deemed ok if
 		 * dispersion in H < tol*freqScale*Jtotal */
 		TorusGenerator(const potential::BasePotential& _pot,
-			       const double _tol = 1e-5, std::string _logfname = "");
+			       const double _tol = 1e-5, std::string _logfname = "",
+					potential::PtrShellInterpolator shInt=NULL, potential::PtrPolarInterpolator polInt=NULL);
 		/* Fit toy map with as default 5 Fourier terms in each
 		 * coord*/ 
 		PtrToyMap chooseTM(GenFncFit&, std::vector<double>&, const Actions&,
 				   double&, double&, double&, double&,
 				   ToyPotType ToyMapType=ToyPotType::None,
-				   FILE* logfile = NULL, const int Nn=5, const int Nnr=5,const double tol=0) const;
+				   std::ofstream *logfile = NULL, const int Nn=5, const int Nnr=5,const double tol=0) const;
 		Torus fitTorus(const Actions& J, const double tighten = 1,
 			       const ToyPotType ToyMapType=ToyPotType::None) const;
 		/* Use point trans that has no Fourier series */
@@ -198,35 +199,35 @@ namespace actions {
 
 	class TorusGrid1 {
 	private:
-		const std::vector<double>& xs;
-		const::std::vector<Torus> &Ts;
+		const std::vector<double> xs;
+		const std::vector<Torus> Ts;
 		const int nx;
 		const TorusGenerator& TG;
 		int botX(const double) const;
 	public:
 		TorusGrid1(std::vector<double>& _xs,
 			std::vector<actions::Torus> &_Ts, const TorusGenerator& _TG) :
-			xs(_xs), Ts(_Ts), nx(xs.size()), TG(_TG) {
+			xs(_xs), Ts(_Ts), nx(_xs.size()), TG(_TG) {
 		}
 		Torus T(const double x) const;
 	};
 
 	class TorusGrid3 {
 	private:
-		const std::vector<double>& xs, ys, zs;
-		const std::vector<Torus>& Ts;
+		const std::vector<double> xs, ys, zs;
+		const std::vector<Torus> Ts;
 		const int nx, ny, nz;
 		const TorusGenerator& TG;
 		int botX(const double) const;
 		int botY(const double) const;
 		int botZ(const double) const;
 		Torus Tn(int ix, int iy, int iz) const {
-			return Ts[(ix * ny + iy) * ny + iz];
+			return Ts[(ix * ny + iy) * nz + iz];
 		}
 	public:
 		TorusGrid3(std::vector<double>& _xs, std::vector<double>& _ys,
 			std::vector<double>& _zs, std::vector<actions::Torus>& _Ts, const TorusGenerator& _TG) :
-			xs(_xs), ys(_ys), zs(_zs), Ts(_Ts), nx(xs.size()), ny(ys.size()), nz(zs.size()), TG(_TG) {
+			xs(_xs), ys(_ys), zs(_zs), Ts(_Ts), nx(_xs.size()), ny(_ys.size()), nz(_zs.size()), TG(_TG) {
 		}
 		Torus T(const double x, const double y, const double z) const;
 		Torus T(const Actions J) const {
@@ -250,20 +251,17 @@ namespace actions {
 			const TorusGenerator& _TG) :
 			pot(_pot), TG(_TG), AF(new ActionFinderAxisymFudge(_pot)) {
 		}
-		//virtual Actions actions(const coord::PosMomCyl& point) const;
-		virtual ActionAngles actionAngles(const coord::PosVelCyl& point,
-			Frequencies* freq = NULL) const;
-		virtual ActionAngles actionAngles(const coord::PosVelCar(point)) const {
-			return actionAngles(coord::toPosVelCyl(point));
-		}
 		virtual ActionAngles actionAnglesTorus(const coord::PosVelCyl& point,
 			Torus& T) const;
-		virtual ActionAngles actionAngles(const coord::PosCar& x, const coord::VelCar& v)  const {
-			return actionAngles(coord::PosVelCar(x, v));
-		}
+		virtual void eval(const coord::PosVelCyl& point,
+        Actions* act=NULL, Angles* ang=NULL, Frequencies* freq=NULL) const;
 		virtual Actions actions(const coord::PosVelCyl& point) const {
-			return Actions(actionAngles(point));
+			Actions J;
+			eval(point,&J);
+			return J;
 		}
+		virtual std::string name() const{return "Torus Action Finder";}
+
 	};
 
 	/*void getGridBoxLoop(const potential::BasePotential& pot,

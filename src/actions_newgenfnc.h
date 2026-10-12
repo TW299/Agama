@@ -10,6 +10,9 @@
 #include <vector>
 #include <cassert>
 #include <map>
+#include "utils.h"
+#include <fstream>
+#include <iostream>
 
 namespace actions {
 
@@ -37,8 +40,8 @@ namespace actions {
 		}
 		double strength(void) const;
 		void print(void) const;
-		void write(FILE*) const;
-		void read(FILE*);
+		void write(const std::string &fileName) const;
+		void read(const std::string &fileName);
 		double giveValue(const GenFncIndex&) const;
 		unsigned int numTerms() const { return indices.size(); }
 		unsigned int numParams() const { return indices.size(); }
@@ -109,8 +112,8 @@ namespace actions {
 			acts = J;
 		}
 		void print(const std::vector<double>& params) const;
-		void write(FILE*, const std::vector<double>& params) const;
-		void read(FILE*, std::vector<double>& params);
+		void write(const std::string &fileName, const std::vector<double>& params) const;
+		void read(const std::string &fileName, std::vector<double>& params);
 		GenFncIndices indices;    ///< indices of terms in generating function
 		Actions acts;             ///< values of real actions
 		std::vector<Angles> angs; ///< grid of toy angles

@@ -89,26 +89,36 @@ class ShellInterpolator{
 			Delta = interpDE.value(scaledE, scaledXip);
 		}
 		double getRsh(const double L, const double Xip) const{
-			double Rsh, Delta;
-			getRshDelta(L, Xip, Rsh, Delta);
-			return Rsh;
+			const math::ScalingSemiInf scalingL;
+			const double scaledL = math::clip(scale(scalingL,L),
+				interpDL.xmin(), interpDL.xmax());
+			const math::ScalingCub scalingXi(0,1);
+			const double scaledXip = math::clip(scale(scalingXi, Xip), 0., 1.);
+			return interpRL.value(scaledL, scaledXip);
 		}
 		double getRsh(const double E, const double Xip,
 				const double invPhi0) const{
-			double Rsh, Delta;
-			getRshDelta(E, Xip, invPhi0, Rsh, Delta);
-			return Rsh;
+			const double scaledE = math::clip(scaleE(E, invPhi0),
+				interpDE.xmin(), interpDE.xmax());
+			const math::ScalingCub scalingXi(0,1);
+			const double scaledXip = math::clip(scale(scalingXi, Xip), 0., 1.);
+			return interpRE.value(scaledE, scaledXip);
 		}
 		double getDelta(const double L, const double Xip) const{
-			double Rsh, Delta;
-			getRshDelta(L, Xip, Rsh, Delta);
-			return Delta;
+			const math::ScalingSemiInf scalingL;
+			const double scaledL = math::clip(scale(scalingL,L),
+				interpDL.xmin(), interpDL.xmax());
+			const math::ScalingCub scalingXi(0,1);
+			const double scaledXip = math::clip(scale(scalingXi, Xip), 0., 1.);
+			return interpDL.value(scaledL, scaledXip);
 		}
 		double getDelta(const double E, const double Xip,
 				const double invPhi0) const{
-			double Rsh, Delta;
-			getRshDelta(E, Xip, invPhi0, Rsh, Delta);
-			return Delta;
+			const double scaledE = math::clip(scaleE(E, invPhi0),
+				interpDE.xmin(), interpDE.xmax());
+			const math::ScalingCub scalingXi(0,1);
+			const double scaledXip = math::clip(scale(scalingXi, Xip), 0., 1.);
+			return interpDE.value(scaledE, scaledXip);
 		}
 		std::pair<double,double> getXiChi(const double E,const double Xip, const double invPhi0) const{
 			const double scaledE = math::clip(scaleE(E, invPhi0),

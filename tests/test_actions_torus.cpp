@@ -17,7 +17,7 @@
     provides 'exact' values, and the fudge returns an approximation to these).
 */
 #include "actions_staeckel.h"
-#include "actions_torus.h"
+#include "actions_torusmapper.h"
 #include "potential_factory.h"
 #include "units.h"
 #include "utils.h"
@@ -114,7 +114,7 @@ int main(int argc, const char* argv[]) {
     acts.Jr   = Jr   * unit.from_Kpc_kms;
     acts.Jz   = Jz   * unit.from_Kpc_kms;
     acts.Jphi = Jphi * unit.from_Kpc_kms;
-    actions::ActionMapperTorus mapper(pot);
+    actions::ActionMapperTorus mapper(*pot);
     actions::ActionFinderAxisymFudge finder(pot, false);
     allok &= test_actions(*pot, finder, mapper, acts);
     if(allok)

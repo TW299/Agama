@@ -90,6 +90,7 @@ enum PotentialType {
     PT_ISOCHRONE        = 268435456, ///< spherical isochrone model:  `Isochrone`
     PT_PERFECTELLIPSOID = 536870912, ///< axisymmetric model of Kuzmin/de Zeeuw :  `PerfectEllipsoid`
     PT_KING             =1073741824, ///< generalized King (lowered isothermal) model, represented by Multipole
+    PT_LOGMOD           =2147483648,
 };
 
 /// parameters of various density/potential modifiers (not parsed or unit-converted);
@@ -156,6 +157,7 @@ struct AllParam: public ModifierParams
     double smoothing;       ///< amount of smoothing in Multipole initialized from an N-body snapshot
     double eta;             ///< shape parameters of basis functions for BasisSet (0.5-CB, 1.0-HO, etc.)
     double r0;              ///< scale radius of the basis functions for BasisSet
+    double Lm;
     bool fixOrder;          ///< whether to limit the internal SH density expansion to the output order
     std::string file;       ///< name of a file with coordinates of points, or coefficients of expansion
     /// default constructor initializes the fields to some reasonable values
@@ -171,7 +173,7 @@ struct AllParam: public ModifierParams
         binary_q(0), binary_sma(0), binary_ecc(0), binary_phase(0),
         timeInterpLinear(false),
         gridSizeR(25), gridSizez(25), nmax(12), lmax(6), mmax(6), rmin(0), rmax(0), zmin(0), zmax(0),
-        smoothing(1.), eta(1.0), r0(0), fixOrder(false)
+        smoothing(1.), eta(1.0), r0(0),Lm(1000), fixOrder(false)
     {}
 };
 
@@ -186,6 +188,7 @@ PotentialType getPotentialTypeByName(const std::string& name)
 {
     if(name.empty()) return PT_UNKNOWN;
     if(utils::stringsEqual(name, Logarithmic  ::myName())) return PT_LOG;
+    if(utils::stringsEqual(name, LogarithmicMod::myName())) return PT_LOGMOD;
     if(utils::stringsEqual(name, Harmonic     ::myName())) return PT_HARMONIC;
     if(utils::stringsEqual(name, KeplerBinary ::myName())) return PT_KEPLERBINARY;
     if(utils::stringsEqual(name, NFW          ::myName())) return PT_NFW;
@@ -355,7 +358,7 @@ AllParam parseParam(const utils::KeyValueMap& kvmap, const units::ExternalUnits&
         massProvided ? "Parameters 'mass' and 'densityNorm' are mutually exclusive" : NULL),
         conv.massUnit / pow_3(conv.lengthUnit));
     assignParam(param.scaleRadius,         popString(kvmap, keys, "scaleRadius", "rscale",
-        type & (PT_DISK | PT_SPHEROID | PT_NUKER | PT_SERSIC | PT_LOG |
+        type & (PT_DISK | PT_SPHEROID | PT_NUKER | PT_SERSIC | PT_LOG | PT_LOGMOD|
         PT_NFW | PT_MIYAMOTONAGAI | PT_LONGMURALI | PT_DEHNEN | PT_FERRERS | PT_PLUMMER |
         PT_ISOCHRONE | PT_PERFECTELLIPSOID | PT_KING)),
         conv.lengthUnit);
@@ -372,15 +375,15 @@ AllParam parseParam(const utils::KeyValueMap& kvmap, const units::ExternalUnits&
         type & (PT_SPHEROID | PT_NUKER)),
         conv.lengthUnit);
     assignParam(param.v0,                  popString(kvmap, keys, "v0", "",
-        type & PT_LOG),
+        type & (PT_LOG|PT_LOGMOD)),
         conv.velocityUnit);
     assignParam(param.Omega,               popString(kvmap, keys, "Omega", "",
         type & PT_HARMONIC),
         conv.velocityUnit / conv.lengthUnit);
     assignParam(param.axisRatioY,          popString(kvmap, keys, "axisRatioY", "p",
-        type & (PT_SPHEROID | PT_NUKER | PT_SERSIC | PT_LOG | PT_HARMONIC | PT_DEHNEN | PT_FERRERS | PT_PERFECTELLIPSOID)));
+        type & (PT_SPHEROID | PT_NUKER | PT_SERSIC | PT_LOG | PT_LOGMOD | PT_HARMONIC | PT_DEHNEN | PT_FERRERS | PT_PERFECTELLIPSOID)));
     assignParam(param.axisRatioZ,          popString(kvmap, keys, "axisRatioZ", "q",
-        type & (PT_SPHEROID | PT_NUKER | PT_SERSIC | PT_LOG | PT_HARMONIC | PT_DEHNEN | PT_FERRERS |
+        type & (PT_SPHEROID | PT_NUKER | PT_SERSIC | PT_LOG | PT_LOGMOD | PT_HARMONIC | PT_DEHNEN | PT_FERRERS |
         PT_PERFECTELLIPSOID)));
     assignParam(param.alpha,               popString(kvmap, keys, "alpha", "",
         type & (PT_SPHEROID | PT_NUKER)));
@@ -410,6 +413,7 @@ AllParam parseParam(const utils::KeyValueMap& kvmap, const units::ExternalUnits&
     // this parameter is only relevant for the Evolving potential
     assignParam(param.timeInterpLinear,    popString(kvmap, keys, "interpLinear", "linearInterp",
         param.potentialType == PT_EVOLVING));
+    assignParam(param.Lm, popString(kvmap, keys, "Lm", "", type & PT_LOGMOD));
     // parameters for the potential expansions
     assignParam(param.gridSizeR,           popString(kvmap, keys, "gridSizeR", "",
         param.potentialType & (PT_DENS_SPHHARM | PT_DENS_CYLGRID | PT_MULTIPOLE | PT_CYLSPLINE)));
@@ -1285,6 +1289,9 @@ PtrPotential createAnalyticPotential(const AllParam& param)
     case PT_LOG:
         return PtrPotential(new Logarithmic(
             param.v0, param.scaleRadius, param.axisRatioY, param.axisRatioZ, param.converter.lengthUnit));
+    case PT_LOGMOD:
+        return PtrPotential(new LogarithmicMod(
+            param.v0,param.scaleRadius, param.axisRatioY, param.axisRatioZ, param.Lm));
     case PT_HARMONIC:
         return PtrPotential(new Harmonic(param.Omega, param.axisRatioY, param.axisRatioZ));
     case PT_KEPLERBINARY:

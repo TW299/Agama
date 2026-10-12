@@ -141,7 +141,7 @@ coord::PosMomSph Is_Horse::aa2pq(const ActionAngles& aa, Frequencies* freqs,
 	a = sqrt((1+e)/(1-e));
 	ap = sqrt((1+e+2*boc)/(1-e+2*boc));
 	//the following eq is only valid for -pi<=thetar<pi
-	psi = thetaz - frat*thetar + atan(a*tnheta) + (2*frat-1)*atan(ap*tnheta);
+	psi = (abs(eta-M_PI)<1e-6)?thetaz: thetaz - frat*thetar + atan(a*tnheta) + (2*frat-1)*atan(ap*tnheta);
 	math::sincos(psi, snpsi,cspsi);
 	r=c*sqrt(u*(u+2*boc));
 	csth = sini*snpsi;
@@ -154,7 +154,7 @@ coord::PosMomSph Is_Horse::aa2pq(const ActionAngles& aa, Frequencies* freqs,
 	coord::PosMomSph p(r, th, phi, pr, pth, aa.Jphi);
 	if(dJ) {// Compute d/dJi
 		if(std::isnan(r+th+phi+pr+pth)){
-			printf("NAN:%f %f %f %f %f\n",r,th,pr,pth);
+			printf("NAN:%f %f %f %f\n",r,th,pr,pth);
 			printf("%f %f %f %f %f %f\n",aa.Jr,aa.Jz,aa.Jphi,eta,b,c);
 		}
 		double dlncdJ[3], dedJ[3], detadJ[3], dudJ[3], dpsidJ[3], dchidJ[3];
@@ -267,13 +267,14 @@ ActionAngles Is_Horse::pq2aa(const coord::PosMomSph& p,	Frequencies* freqs) {
 	const double e2 = 1-L*L*boc/Js2*(1+boc);
 	e = e2>0? sqrt(e2) : 1e-20;
 	eta=atan2(p.r*p.pr/rtH,b+c-sqrt(b*b+p.r*p.r));
+	double tnheta=tan(.5*eta);
 	psi=atan2(csth,-p.ptheta/L*snth);
 	thetar=eta-e/(1+boc)*sin(eta);
-	tnheta=tan(.5*eta);
 	a=sqrt((1+e)/(1-e)); ap=sqrt((1+e+2*boc)/(1-e+2*boc));
 	thetaz=math::wrapAngle(psi+frat*thetar-atan(a*tnheta)-(2*frat-1)*atan(ap*tnheta));
-	double chi = atan2(csth /snth * p.pphi, -p.ptheta);
+	double chi = atan2(csth * p.pphi, -snth*p.ptheta);
 	thetaphi = math::wrapAngle(p.phi - chi + math::sign(p.pphi) * thetaz);
+	if(Jz==0)thetaz=0;
 	return 	ActionAngles(Actions(Jr,Jz,p.pphi),Angles(thetar,thetaz,thetaphi));
 }
 

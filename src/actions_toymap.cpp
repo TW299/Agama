@@ -142,7 +142,9 @@ namespace actions{
     }//internal ns
     PTIso interpPTIso(double x, const PTIso& PT0, const PTIso& PT1){
         double xp = 1 - x;
-		coord::Axi cs1(x * PT0.cs.Delta2 + xp * PT1.cs.Delta2);
+		double Delta0=PT0.cs.Delta2>0?sqrt(PT0.cs.Delta2):0;
+		double Delta1=PT1.cs.Delta2>0?sqrt(PT1.cs.Delta2):0;
+		coord::Axi cs1(pow_2(x *Delta0 + xp * Delta1));
 		double R1 = x * PT0.sc.x0 + xp * PT1.sc.x0;
 		std::vector<double> p, pr;
 		if (PT0.N == PT1.N)
@@ -180,7 +182,9 @@ namespace actions{
     }
     PTHarm interpPTHarm(double x, const PTHarm& PT0, const PTHarm& PT1){
         double xp = 1 - x;
-		coord::Axi cs1(x * PT0.cs.Delta2 + xp * PT1.cs.Delta2);
+		double Delta0=PT0.cs.Delta2>0?sqrt(PT0.cs.Delta2):0;
+		double Delta1=PT1.cs.Delta2>0?sqrt(PT1.cs.Delta2):0;
+		coord::Axi cs1(pow_2(x *Delta0 + xp * Delta1));
 		double R1 = x * PT0.sc.x0 + xp * PT1.sc.x0;
 		double z1 = x * PT0.sc.x0 + xp * PT1.sc.x0;
 		std::vector<double> p, pr;

@@ -372,7 +372,7 @@ template class OrbitIntegrator<coord::Sph>;
 void makeSoS(const coord::PosVelCyl point, const potential::BasePotential &potential,
     std::vector<double> &R, std::vector<double> &vR,const int N, const double z0){
     double E=potential::totalEnergy(potential,point);
-    if(E>0){
+    if(E*potential.value(coord::PosCyl(0,0,0))<0){
         printf("Energy is positive so no surface of section\n");
         return;
     }

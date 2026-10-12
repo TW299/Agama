@@ -145,6 +145,35 @@ private:
         double* potential, coord::GradCar* deriv, coord::HessCar* deriv2, double time) const;
 };
 
+/** Modified logarithmic potential:
+    \f$  \Phi(r) = -(1/2) v_0^2/(1+L/Lm)
+    L=\ln[1+( x^2 + (y/p)^2 + (z/q)^2) / L^2 ]  \f$,
+    where  v_0  is the asymptotic circular velocity,
+    r_c  is the core radius,  p and q  are the axis ratios,
+    and L  is the length unit that makes the expression under the logarithm dimensionless.
+    Used if want logarithmic potential that can be interpolated
+*/
+class LogarithmicMod: public BasePotentialCar{
+public:
+    LogarithmicMod(double v0, double Rc=1, double axisRatioYtoX=1, double axisRatioZtoX=1, double _Lm=1000) :
+        v0squared(pow_2(v0)),Rc2(Rc*Rc),
+        p2(pow_2(axisRatioYtoX)), q2(pow_2(axisRatioZtoX)), Lm(_Lm) {}
+    virtual coord::SymmetryType symmetry() const {
+        return p2==1 ? (q2==1 ? coord::ST_SPHERICAL : coord::ST_AXISYMMETRIC) : coord::ST_TRIAXIAL; }
+    virtual std::string name() const { return myName(); }
+    static std::string myName() { return "LogarithmicMod"; }
+    virtual double totalMass() const { return INFINITY; }
+private:
+    const double v0squared;    ///< squared asymptotic circular velocity (v_0)
+    const double Rc2;           ///< squared length unit (Rc)
+    const double p2;           ///< squared y/x axis ratio (p)
+    const double q2;           ///< squared z/x axis ratio (q)
+    const double Lm;
+
+    virtual void evalCar(const coord::PosCar &pos,
+        double* potential, coord::GradCar* deriv, coord::HessCar* deriv2, double time) const;
+};
+
 /** Triaxial harmonic potential:
     \f$  \Phi(r) = (1/2) \Omega^2 [ x^2 + (y/p)^2 + (z/q)^2 ]  \f$. */
 class Harmonic: public BasePotentialCar{

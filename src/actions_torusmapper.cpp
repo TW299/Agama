@@ -34,7 +34,7 @@ struct ActionsLess {
     }
 };
 
-typedef std::map<Actions, shared_ptr<actions::Torus>, ActionsLess> TorusCache;
+typedef std::map<actions::Actions, shared_ptr<actions::Torus>, ActionsLess> TorusCache;
 }
 #endif
 namespace actions{

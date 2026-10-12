@@ -21,11 +21,12 @@ namespace actions {
 		double pz = sqrt(2 * aa.Jz * omegaz) * cos(aa.thetaz);
 		double J1 = 2 * aa.Jr + fabs(aa.Jphi);
 		double e = 2. * sqrt(aa.Jr * (aa.Jr + fabs(aa.Jphi))) / J1;
-		double R = aa.Jphi == 0 ? sqrt(2 * J1 / omegaR) * (sin(aa.thetar / 2)) : sqrt(J1 / omegaR * (1 - e * cos(aa.thetar)));
+		double R = aa.Jphi == 0 ? sqrt(2 * J1 / omegaR) * (sin(aa.thetar / 2)) : 
+				sqrt(J1 / omegaR * (1 - e * cos(aa.thetar)));
 		double pR = aa.Jphi == 0 ? sqrt(2 * J1 * omegaR) * cos(aa.thetar / 2) : J1 * e * sin(aa.thetar) / R;
 		double K = (aa.Jphi == 0) ? 0 : sqrt((1 + e) / (1 - e));
-		double phi = (aa.Jphi == 0) ? 0 : aa.thetaphi - .5 * aa.thetar +
-			math::sign(aa.Jphi) * atan(K * tan(aa.thetar / 2));
+		double phi = (aa.Jphi == 0) ? 0 : math::wrapAngle(aa.thetaphi - math::sign(aa.Jphi) * (.5 * aa.thetar
+			-atan(K * tan(aa.thetar / 2))-((math::wrapAngle(aa.thetar)>M_PI)?M_PI:0)));
 		if (aa.Jphi == 0 && aa.thetar > M_PI)phi += M_PI;
 		coord::PosMomCyl xpcyl(R, z, phi, pR, pz, aa.Jphi);
 		if (freqs)*freqs = Frequencies(2. * omegaR, omegaz, math::sign(aa.Jphi)*omegaR);
@@ -171,9 +172,7 @@ namespace actions {
 		double K = (pc.pphi == 0) ? 0 : sqrt((1 + e) / (1 - e));
 		double thetaphi = 0;
 		if (pc.pphi != 0) {
-			if (thetar == .5 * M_PI||thetar==-.5*M_PI)thetaphi= pc.phi + .5 * thetar -
-				math::sign(pc.pphi) * math::sign(thetar)*.5*M_PI;
-			else thetaphi = pc.phi + .5 * thetar -math::sign(pc.pphi) * atan(K * tan(thetar / 2));
+			thetaphi = pc.phi + math::sign(pc.pphi) * (.5 * thetar -atan(K * tan(thetar / 2)-thetar>M_PI?M_PI:0));
 		}
 		ActionAngles aa(Actions(Jr, Jz, pc.pphi), Angles(thetar, thetaz, thetaphi));
 		if (freqs)*freqs = Frequencies(2. * omegaR, omegaz, omegaR * math::sign(pc.pphi));
@@ -188,8 +187,8 @@ namespace actions {
 		double R = aa.Jphi == 0 ? sqrt(2 * J1 / omegaR) * (sin(aa.thetar / 2)) : sqrt(J1 / omegaR * (1 - e * cos(aa.thetar)));
 		double pR = aa.Jphi == 0 ? sqrt(2 * J1 * omegaR) * cos(aa.thetar / 2) : J1 * e * sin(aa.thetar) / R;
 		double K = sqrt((1 + e) / (1 - e));
-		double phi = (aa.Jphi == 0) ? 0 : aa.thetaphi - .5 * aa.thetar +
-			math::sign(aa.Jphi) * atan(K * tan(aa.thetar / 2));
+		double phi = (aa.Jphi == 0) ? 0 : math::wrapAngle(aa.thetaphi - math::sign(aa.Jphi) * (.5 * aa.thetar-
+			atan(K * tan(aa.thetar / 2))-aa.thetar>M_PI?M_PI:0));
 		if (aa.Jphi == 0 && aa.thetar > M_PI)phi += M_PI;
 		coord::PosMomCyl xpcyl(R, z, phi, pR, pz, aa.Jphi);
 		double dzdomegaz = -.5 * z / omegaz;
