@@ -172,7 +172,7 @@ namespace actions {
 		double K = (pc.pphi == 0) ? 0 : sqrt((1 + e) / (1 - e));
 		double thetaphi = 0;
 		if (pc.pphi != 0) {
-			thetaphi = pc.phi + math::sign(pc.pphi) * (.5 * thetar -atan(K * tan(thetar / 2)-thetar>M_PI?M_PI:0));
+			thetaphi = pc.phi + math::sign(pc.pphi) * (.5 * thetar -atan(K * tan(thetar / 2)-((thetar>M_PI)?M_PI:0)));
 		}
 		ActionAngles aa(Actions(Jr, Jz, pc.pphi), Angles(thetar, thetaz, thetaphi));
 		if (freqs)*freqs = Frequencies(2. * omegaR, omegaz, omegaR * math::sign(pc.pphi));

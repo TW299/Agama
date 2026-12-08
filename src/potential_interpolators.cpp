@@ -579,7 +579,7 @@ PolarInterpolator::PolarInterpolator(const potential::BasePotential& pot){
 				gridJr[i] = Jcrit.Jr; gridJz[i] = Jcrit.Jz;
 				//printf("J:%f %f\n",Jcrit.Jr*2+Jcrit.Jz,Jcrit.Jz);
 				if ((i > N+2) && (1-gridE[i]/Phi0) > 1e-4) {
-					if (gridJz[i] < gridJz[i-1]) {
+					if (gridJz[i] < gridJz[i-1]||gridJr[i]<gridJr[i-1]) {
 						interp = true;
 					}
 				}
@@ -591,16 +591,16 @@ PolarInterpolator::PolarInterpolator(const potential::BasePotential& pot){
 					if (N > index)N = index;
 					E0 = gridE[index-N+1];
 					Ifind fI(.5 * M_PI * gridJz[index-N+1], pot, gridE[index-N+1]);
-					double zmax0 = potential::z_max(pot, gridE[index]);
+					double zmax0 = potential::z_max(pot, gridE[index-N+1]);
 					std::vector<double> zmaxs(N-1);
 					z0 = 0;
-					if(fI(zmax0)>0)z0=zmax0;
+					if(fI(zmax0)<0)z0=zmax0;
 					else z0=math::findRoot(fI, 0, zmax0, 1e-6);
 					std::vector<double> x(N - 1), y(N - 1);
 					for (int j = 0;j < N-1;j++) {
 						int j1 = index + j - N + 2;
-						Ifind fI(.5 * M_PI * gridJz[j1], pot, gridE[j1]);
 						double zmax = potential::z_max(pot, gridE[j1]);
+						Ifind fI(.5 * M_PI * gridJz[j1], pot, gridE[j1]);
 						x[j] = (gridE[j1] - E0);
 						y[j] = math::findRoot(fI, 0, zmax, 1e-6)- z0;
 						zmaxs[j]=zmax;
